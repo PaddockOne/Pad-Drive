@@ -1,0 +1,13 @@
+# Send only build inputs, excluding local credentials, data and build results.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**
+!assets/
+!assets/**
+!scripts/
+!scripts/build-web.sh
+!deploy/
+!deploy/Dockerfile.build
+!deploy/Dockerfile.build.dockerignore

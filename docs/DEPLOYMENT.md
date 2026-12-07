@@ -11,7 +11,7 @@ sudo apt update
 sudo apt install build-essential pkg-config ca-certificates curl git openssh-server nginx sqlite3 nftables
 ```
 
-Installer Rust stable ≥ 1.92 avec la méthode officielle de votre organisation. Compiler sur Debian pour l’architecture du serveur (le binaire macOS produit pendant le développement n’est pas déployable sur Linux). Prévoir environ 8 à 10 Go libres pour les dépendances et les builds.
+Installer Rust stable ≥ 1.92 avec la méthode officielle de votre organisation. Les commandes de cette section compilent directement sur Debian pour l’architecture du serveur. Pour conserver un build depuis le Mac, utiliser le [parcours Docker ci-dessous](#compiler-sur-macos-et-déployer-sur-debian-x86_64). Un binaire compilé nativement pour macOS n’est pas déployable sur Linux. Prévoir environ 8 à 10 Go libres pour les dépendances et les builds.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -23,6 +23,59 @@ cargo build --locked --release -p glassftp-server
 ```
 
 La résolution est verrouillée dans Cargo.lock. Pour une compilation hors ligne, préparer auparavant le toolchain, les dépendances (`cargo vendor` si nécessaire) et wasm-bindgen. L’exécution de l’application ne nécessite aucun accès Internet.
+
+**Où sont les fichiers à installer après un build natif sur Debian ?** Depuis la racine du dépôt, `cargo build --locked --release -p glassftp-server` produit le fichier exécutable **`target/release/glassftp-server`** (sans extension), à copier vers `/opt/glassftp/bin/glassftp-server`. `bash scripts/build-web.sh` produit séparément le dossier **`dist/`**, dont tout le contenu va dans `/opt/glassftp/dist/`. Ces résultats de compilation sont ignorés par Git : ils n’apparaissent pas après un simple téléchargement ou clonage des sources. Le script web seul ne génère pas le binaire serveur.
+
+### Compiler sur macOS et déployer sur Debian x86_64
+
+Ce parcours construit le serveur **Linux x86_64** et l’interface WebAssembly depuis le Mac, avec Docker Desktop démarré. Le serveur de destination n’a besoin ni de Docker ni de Rust. Le Dockerfile utilise l’image officielle `rust:1-bookworm` (Debian 12) pour une cible Debian 12/13, et le script impose `linux/amd64`, y compris sur un Mac Apple Silicon. Le premier build télécharge les outils et peut être long sous émulation. La version Rust suit le tag `1-bookworm` ; les dépendances applicatives restent verrouillées par `Cargo.lock`.
+
+**Sur le Mac**, depuis la racine du dépôt :
+
+```sh
+bash scripts/build-debian.sh
+file target/debian-x86_64/bin/glassftp-server
+```
+
+Attendre le message de réussite. `file` doit afficher **`ELF 64-bit … x86-64`**, jamais `Mach-O`. Les deux éléments à déployer sont dans le même dossier :
+
+```text
+target/debian-x86_64/
+├── bin/glassftp-server    → /opt/glassftp/bin/glassftp-server
+└── dist/                 → /opt/glassftp/dist/
+```
+
+Transférer ce dossier vers le répertoire personnel du compte d’administration, en adaptant `team_dev@servdev` si nécessaire :
+
+```sh
+scp -r target/debian-x86_64 team_dev@servdev:~/
+```
+
+**Sur Debian**, pour mettre à jour une installation existante : sauvegarder les données selon la section [Sauvegarder, restaurer et mettre à jour](#sauvegarder-restaurer-et-mettre-à-jour), puis exécuter les commandes dans l’ordre. Si une commande échoue, corriger l’erreur avant de poursuivre.
+
+```sh
+cd ~/debian-x86_64
+file bin/glassftp-server
+uname -m
+# Attendu : ELF x86-64 pour le fichier, x86_64 pour le serveur.
+sudo systemctl stop glassftp
+sudo cp -a /opt/glassftp "/opt/glassftp-backup-$(date +%Y%m%d-%H%M%S)"
+sudo install -o root -g root -m 0755 bin/glassftp-server /opt/glassftp/bin/glassftp-server
+sudo cp -r dist/. /opt/glassftp/dist/
+sudo chown -R root:root /opt/glassftp/dist
+sudo systemctl reset-failed glassftp
+sudo systemctl start glassftp
+sudo systemctl status glassftp --no-pager -l
+sudo journalctl -u glassftp --since "5 minutes ago" --no-pager
+```
+
+`install -m 0755` donne au fichier les permissions d’exécution nécessaires ; une simple copie peut les perdre. Vérifier ensuite `/health` via le domaine HTTPS configuré et refaire un import/téléchargement. En cas d’échec, arrêter le service et réinstaller ensemble `bin/glassftp-server` et `dist/` depuis une sauvegarde fonctionnelle. Une sauvegarde du binaire macOS déjà défectueux ne permet pas de rétablir le service.
+
+Pour une première installation, utiliser ces mêmes fichiers après la création des comptes et répertoires de la section 2, puis poursuivre la configuration des sections suivantes. Les chemins source de cette section deviennent `~/debian-x86_64/bin/glassftp-server` et `~/debian-x86_64/dist/`.
+
+**Validation :** build complet exécuté depuis macOS avec Docker Desktop ; binaire exporté confirmé `ELF 64-bit x86-64`, mode 0755, avec l’interface dans `dist/`. Son chargement a été vérifié dans des conteneurs Debian 12 et Debian 13 sans réseau : il atteint le contrôle de configuration et rejette volontairement `APP_HOST=0.0.0.0`. Ce contrôle confirme le format, l’architecture et le chargement des bibliothèques, pas le fonctionnement SFTP/Nginx en production ; effectuer la recette de la section 8 après installation.
+
+Références : [builds Docker multiplateformes](https://docs.docker.com/build/building/multi-platform/), [export de binaires](https://docs.docker.com/build/building/export/), [image officielle Rust](https://hub.docker.com/_/rust).
 
 ## 2. Séparer les comptes et répertoires
 
@@ -133,6 +186,6 @@ La fixture automatisée valide le protocole, mais ne remplace pas cette recette 
 
 La corbeille n’est pas une sauvegarde. Sauvegarder ensemble les fichiers SFTP (y compris `.glassftp/trash`), les métadonnées SQLite, la configuration et les secrets dans un stockage chiffré soumis à contrôle d’accès. Pour une sauvegarde cohérente simple, arrêter Pad-Drive et suspendre les clients SFTP externes le temps d’un snapshot filesystem. Pour une sauvegarde SQLite à chaud, utiliser l’API backup ou `sqlite3 ... '.backup ...'`, jamais copier uniquement le `.sqlite` en ignorant son WAL.
 
-Avant mise à jour, construire/tester dans un dossier séparé, sauvegarder l’état, arrêter le service, remplacer **ensemble** binaire et `dist`, puis redémarrer et vérifier `/health` via Nginx. Conserver la version précédente pour rollback. Le format SQLite V1 est une table de documents versionnée par le code ; aucune migration incompatible n’est fournie à ce stade.
+Pour une mise à jour, suivre les [commandes de compilation et de remplacement du guide rapide](../DEPLOYMENT.md#5-mettre-à-jour-une-installation-existante). Elles s’exécutent depuis le dossier des sources de la nouvelle version, sur Debian : le binaire source est `target/release/glassftp-server`, sa destination est `/opt/glassftp/bin/glassftp-server`. Construire/tester avant d’arrêter le service, sauvegarder l’état, remplacer **ensemble** binaire et `dist`, puis redémarrer et vérifier `/health` via Nginx. Conserver la version précédente pour rollback. Le format SQLite V1 est une table de documents versionnée par le code ; aucune migration incompatible n’est fournie à ce stade.
 
 Après une panne pendant `committing`, arrêter les écritures et comparer le journal SQLite, le temporaire UUID et la destination. Ne jamais supprimer une destination sur la seule base de sa taille. Si le renommage a eu lieu, conserver le fichier final et réconcilier le journal après vérification du contenu ; si le temporaire existe encore, conserver les deux jusqu’à résolution. Les orphelins issus de copie/édition interrompue peuvent nécessiter un nettoyage administrateur dans `.glassftp/uploads`. Ne pas supprimer automatiquement tout le répertoire.

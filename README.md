@@ -8,6 +8,8 @@ Explorateur SFTP partagé en Rust, pour un réseau local. Interface Leptos/WebAs
 
 ## Démarrer
 
+Pour **compiler sur macOS et déployer sur Debian x86_64**, lancer `bash scripts/build-debian.sh` avec Docker Desktop démarré. Le serveur Linux et l’interface sont exportés dans `target/debian-x86_64/`. Voir le [parcours Mac → Debian](docs/DEPLOYMENT.md#compiler-sur-macos-et-déployer-sur-debian-x86_64). Une compilation Cargo native sur Mac produit un binaire macOS impropre à ce déploiement.
+
 Prérequis : Rust stable ≥ 1.92, cible `wasm32-unknown-unknown`, compilateur C, `wasm-bindgen-cli` correspondant au `Cargo.lock`, serveur OpenSSH avec extensions `fsync@openssh.com` et `posix-rename@openssh.com` pour l’éditeur.
 
 ```sh

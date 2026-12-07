@@ -6,6 +6,10 @@
 
 ## 1. Préparer
 
+**Si vous compilez sur Mac pour déployer sur Debian x86_64 :** installer et démarrer Docker Desktop sur le Mac, puis lancer `bash scripts/build-debian.sh` depuis le dépôt. Le dossier à transférer est **`target/debian-x86_64/`**, contenant `bin/glassftp-server` et `dist/`. Rust et les outils de compilation sont installés dans le conteneur de build ; Docker et Rust ne sont pas nécessaires sur le serveur pour exécuter ce résultat. Suivre le [parcours Mac → Debian](docs/DEPLOYMENT.md#compiler-sur-macos-et-déployer-sur-debian-x86_64) pour une mise à jour. La cible de ce build est Debian 12/13 x86_64.
+
+**Si vous compilez directement sur Debian :**
+
 - Installer Rust **≥ 1.92**, un compilateur C, `pkg-config`, OpenSSH, Nginx et SQLite sur le serveur cible.
 - Depuis la racine du dépôt, compiler **sur Linux pour l’architecture du serveur** :
 
@@ -21,7 +25,7 @@ cargo build --locked --release -p glassftp-server
 ## 2. Configurer
 
 Adapter [.env.example](.env.example) dans **`/etc/glassftp/glassftp.env`** :
-
+ù
 | Variables | Valeurs attendues |
 | --- | --- |
 | `APP_HOST`, `APP_PORT` | `127.0.0.1`, `8080`. |
@@ -48,7 +52,7 @@ Adapter puis installer [le modèle Nginx](deploy/nginx/glassftp.conf) : nom DNS 
 
 L’accès est réservé au LAN/VPN autorisé via HTTPS. **Aucun compte utilisateur n’est présent : toute personne ayant accès à l’interface dispose du stockage partagé.**
 
-## 4. Vérifier, mettre à jour et sauvegarder
+## 4. Vérifier
 
 Depuis un poste autorisé, remplacer le domaine et vérifier :
 
@@ -58,6 +62,48 @@ curl --fail https://drive.equipe.lan/health
 
 Importer, télécharger puis supprimer un fichier de recette ; vérifier sa restauration depuis la corbeille. Le succès de `/health` ne remplace pas ces essais SFTP.
 
-Pour une mise à jour : compiler la nouvelle version dans un autre dossier, sauvegarder, arrêter `glassftp`, remplacer **ensemble** `/opt/glassftp/bin/glassftp-server` et `/opt/glassftp/dist/`, puis lancer `sudo systemctl start glassftp` et refaire les essais. Conserver le binaire et les assets précédents pour revenir en arrière ; restaurer l’état si son format est devenu incompatible.
+## 5. Mettre à jour une installation existante
+
+**Depuis un Mac**, utiliser le [parcours Mac → Debian](docs/DEPLOYMENT.md#compiler-sur-macos-et-déployer-sur-debian-x86_64) : le fichier à installer est **`target/debian-x86_64/bin/glassftp-server`**, produit par `bash scripts/build-debian.sh`.
+
+**Pour une compilation native sur Debian**, le fichier à copier dans `/opt/glassftp/bin/` est **`target/release/glassftp-server`**. Les commandes ci-dessous concernent ce second parcours. Ce fichier n’est pas livré dans Git : il faut le compiler. Le script `build-web.sh` compile uniquement l’interface et ne crée pas ce binaire serveur.
+
+Récupérer les sources de la version souhaitée dans un dossier de travail sur le serveur Debian (ou sur une machine Linux de même architecture). Les commandes suivantes partent de ce dossier, **pas de `/opt/glassftp/bin`**. Remplacer le chemin d’exemple :
+
+```sh
+cd /chemin/vers/file-viewer
+bash scripts/build-web.sh
+cargo build --locked --release -p glassftp-server
+ls -lh target/release/glassftp-server dist/index.html
+```
+
+Attendre la réussite des deux compilations. Les prérequis de la section 1 doivent déjà être installés. Un binaire compilé nativement pour macOS ne fonctionne pas sur Debian ; le script Docker produit, lui, un binaire Linux depuis le Mac.
+
+| Résultat dans le dépôt après compilation | Destination sur le serveur |
+| --- | --- |
+| `target/release/glassftp-server` (fichier exécutable sans extension) | `/opt/glassftp/bin/glassftp-server` |
+| Contenu complet de `dist/` (interface, JS, WASM, styles, polices) | `/opt/glassftp/dist/` |
+
+Par exemple, si les sources sont dans `/home/admin/file-viewer`, le binaire se trouve dans `/home/admin/file-viewer/target/release/glassftp-server`. Si la compilation a lieu sur une autre machine Linux, transférer ce fichier **et** le dossier `dist/` sur le serveur avant de poursuivre.
+
+Prévoir une interruption des transferts et sauvegarder les données selon la section 6. Ensuite, **depuis le dossier contenant `target/` et `dist/`, sur le serveur Debian**, exécuter les commandes ci-dessous dans l’ordre. Si une commande échoue, corriger l’erreur avant de poursuivre :
+
+```sh
+sudo systemctl stop glassftp
+# Copie de la version installée pour pouvoir revenir en arrière.
+sudo cp -a /opt/glassftp "/opt/glassftp-backup-$(date +%Y%m%d-%H%M%S)"
+sudo install -o root -g root -m 0755 target/release/glassftp-server /opt/glassftp/bin/glassftp-server
+sudo cp -r dist/. /opt/glassftp/dist/
+sudo chown -R root:root /opt/glassftp/dist
+sudo systemctl start glassftp
+sudo systemctl status glassftp --no-pager
+sudo journalctl -u glassftp -n 50 --no-pager
+```
+
+Remplacer ensemble le binaire et l’interface. Refaire le contrôle `/health` et les essais de la section 4, puis recharger la page du navigateur. Les comptes, OpenSSH et le fichier `/etc/glassftp/glassftp.env` n’ont pas à être recréés pour une mise à jour habituelle.
+
+En cas d’échec, arrêter le service et réinstaller le binaire `bin/glassftp-server` et le contenu de `dist/` depuis le dossier `/opt/glassftp-backup-…` créé ci-dessus, puis redémarrer. Restaurer aussi les données sauvegardées si leur format est devenu incompatible. La copie de `/opt/glassftp` contient le programme, **pas les fichiers partagés ni la base SQLite**.
+
+## 6. Sauvegarder les données
 
 **Sauvegarde :** fichiers SFTP, y compris `.glassftp/`, métadonnées SQLite, configuration et secrets. Pour une copie cohérente, arrêter le service et les écritures SFTP externes ; ne pas copier seulement le fichier SQLite actif en ignorant son WAL. Détails : [sauvegarde et restauration](docs/DEPLOYMENT.md#sauvegarder-restaurer-et-mettre-à-jour).
