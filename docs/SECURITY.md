@@ -18,7 +18,7 @@ SFTP v3 ne fournit pas de primitives équivalentes à `openat2(RESOLVE_BENEATH)`
 
 Les créations et déplacements ne remplacent pas une destination existante. Le serveur cible doit respecter la sémantique SFTP v3 de RENAME sans écrasement. Les sauvegardes de texte utilisent l’extension POSIX rename ; pas de fallback vers une suppression suivie d’un renommage. `fsync` est requis. Cela protège le contenu du fichier, mais la durabilité du répertoire lors d’une coupure électrique reste celle du filesystem distant et du serveur SSH ; aucun `fsync` de répertoire portable n’est promis.
 
-Une seule instance backend est autorisée. Le mutex protège les mutations venant de GlassFTP, pas les autres clients SFTP. SHA-256 protège les conflits d’édition déjà visibles lors des comparaisons. Il reste une fenêtre entre le dernier contrôle et le rename pour un écrivain externe. Les versions de métadonnées pour les autres actions sont plus faibles et peuvent manquer une modification de même taille/mtime. Pour la V1, les écritures régulières doivent passer par GlassFTP.
+Une seule instance backend est autorisée. Le mutex protège les mutations venant de Pad-Drive, pas les autres clients SFTP. SHA-256 protège les conflits d’édition déjà visibles lors des comparaisons. Il reste une fenêtre entre le dernier contrôle et le rename pour un écrivain externe. Les versions de métadonnées pour les autres actions sont plus faibles et peuvent manquer une modification de même taille/mtime. Pour la V1, les écritures régulières doivent passer par Pad-Drive.
 
 ## Aperçus
 

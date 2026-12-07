@@ -1,2 +1,2 @@
-Fichier de test GlassFTP.
+Fichier de test Pad-Drive.
 Importé avec le sélecteur natif du navigateur, puis transmis par SSH/SFTP.

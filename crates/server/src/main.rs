@@ -124,7 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     c.recycle();
     tokio::spawn(maintenance::run(app.clone()));
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!(listen = %addr, "GlassFTP ready");
+    tracing::info!(listen = %addr, "Pad-Drive ready");
     let requested = shutdown.clone();
     let server = axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {

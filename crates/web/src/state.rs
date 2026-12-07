@@ -64,7 +64,12 @@ impl State {
             mode: RwSignal::new("files".into()),
             grid: RwSignal::new(true),
             details: RwSignal::new(true),
-            sidebar: RwSignal::new(true),
+            sidebar: RwSignal::new(
+                web_sys::window()
+                    .and_then(|w| w.inner_width().ok())
+                    .and_then(|width| width.as_f64())
+                    .is_none_or(|width| width > 750.0),
+            ),
             search: RwSignal::new(String::new()),
             sort: RwSignal::new("name".into()),
             total: RwSignal::new(0),

@@ -42,6 +42,8 @@ L’interface reprend les transferts en conservant le même objet File dans l’
 
 Conflit de nom : conserver les deux (nouveau nom), ignorer, annuler. Le remplacement explicite pendant l’import n’est pas encore proposé. L’éditeur utilise un remplacement atomique OpenSSH après vérification d’empreinte.
 
+Le bouton **Purger la liste** du panneau Transferts demande confirmation, arrête les imports affichés (en cours, en attente, en pause ou restaurés d’une session précédente), puis nettoie leurs sessions via DELETE. Les fichiers déjà finalisés sont conservés. Une finalisation déjà engagée peut se terminer avant le nettoyage. Les entrées dont le nettoyage échoue restent visibles avec leur erreur, notamment les finalisations incertaines (`committing`), afin de pouvoir les vérifier ou réessayer. Les imports de dossiers interrompus par la purge cessent d’alimenter la file ; les dossiers déjà créés sont conservés.
+
 Rétention : les transferts actifs sans fragment confirmé depuis sept jours sont annulés par une tâche exécutée toutes les quinze minutes. Les journaux `complete` sont retirés après un jour. Les états `committing` sont conservés. La corbeille n’est jamais purgée automatiquement.
 
 ## Erreurs et téléchargement

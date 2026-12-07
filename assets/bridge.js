@@ -1,6 +1,7 @@
 // Native File/Blob networking: file payloads never cross WebAssembly memory.
 const jobs = new Map();
 let running = 0, installed = false, dirty = false, collisionChoice = null;
+let purging = false, restoring = true, importGeneration = 0;
 const MAX_RUNNING = 2, CHUNK = 4 * 1024 * 1024;
 const $ = (id) => document.getElementById(id);
 const notify = (path) => window.dispatchEvent(new CustomEvent('glassftp-change', { detail: path }));
@@ -23,11 +24,14 @@ export function pickFiles(path, folder) {
   const input = document.createElement('input'); input.type = 'file'; input.multiple = true;
   if (folder) input.webkitdirectory = true;
   input.addEventListener('change', async () => {
+    if (purging) return;
+    const generation = importGeneration;
     collisionChoice = null;
     for (const file of input.files) {
+      if (generation !== importGeneration) break;
       const relative = file.webkitRelativePath || file.name;
-      try { await ensureParents(path, relative); enqueue(file, join(path, relative)); }
-      catch (e) { showFailure(file.name, e.message); }
+      try { await ensureParents(path, relative); if (generation === importGeneration) enqueue(file, join(path, relative)); }
+      catch (e) { if (generation === importGeneration) showFailure(file.name, e.message); }
     }
   });
   input.click();
@@ -49,35 +53,41 @@ function showFailure(name, message) {
   const localId = crypto.randomUUID(); jobs.set(localId, { localId, path: name, size: 0, offset: 0, state: 'error', message }); render();
 }
 function pump() {
+  if (purging) return;
   for (const job of jobs.values()) {
     if (running >= MAX_RUNNING) break;
-    if (job.state !== 'queued') continue;
+    if (job.state !== 'queued' || job.task || job.cancelTask) continue;
     running++; job.state = 'running';
-    run(job).finally(() => { running--; render(); pump(); });
+    job.task = run(job).finally(() => { running--; delete job.task; render(); pump(); });
   }
 }
 async function run(job) {
   job.controller = new AbortController(); job.started = performance.now(); job.initialOffset = job.offset;
   try {
     if (!job.id) {
-      try { const u = await request('/uploads', { method: 'POST', data: { path: job.path, size: job.size }, signal: job.controller.signal }); job.id = u.id; }
+      // Keep the reservation response so cancellation can clean up its server ID.
+      try { const u = await request('/uploads', { method: 'POST', data: { path: job.path, size: job.size } }); job.id = u.id; }
       catch (e) {
+        if (job.state !== 'running') return;
         if (e.status !== 409) throw e;
-        const choice = collisionChoice || await conflict(job.path);
+        const choice = collisionChoice || await conflict(job.path, job.controller.signal);
+        if (job.state !== 'running') return;
         if (choice === 'skip') { job.state = 'skipped'; job.message = 'Ignoré — fichier existant'; return; }
         if (choice === 'cancel') { job.state = 'cancelled'; job.message = 'Annulé'; return; }
         const name = job.file.name, dot = name.lastIndexOf('.');
         const stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
         for (let n = 2; n < 1000; n++) {
           const candidate = join(parent(job.path), `${stem} (${n})${ext}`);
-          try { const u = await request('/uploads', { method: 'POST', data: { path: candidate, size: job.size }, signal: job.controller.signal }); job.path = candidate; job.id = u.id; break; }
-          catch (e) { if (e.status !== 409) throw e; }
+          try { const u = await request('/uploads', { method: 'POST', data: { path: candidate, size: job.size } }); job.path = candidate; job.id = u.id; break; }
+          catch (e) { if (job.state !== 'running') return; if (e.status !== 409) throw e; }
         }
         if (!job.id) throw new Error('Impossible de trouver un nom disponible');
       }
     }
+    if (job.state !== 'running') return;
     // Server offset is authoritative after a lost acknowledgment.
     const status = await request(`/uploads/${job.id}`); job.offset = status.offset;
+    if (job.state !== 'running') return;
     if (status.status === 'complete') { job.state = 'complete'; job.message = 'Terminé'; return; }
     if (status.status !== 'active') throw new Error('Finalisation à vérifier côté serveur. Le journal est conservé.');
     while (job.offset < job.size) {
@@ -87,6 +97,7 @@ async function run(job) {
       const result = await request(`/uploads/${job.id}`, { method: 'PATCH', body: job.file.slice(job.offset, end), signal: job.controller.signal, headers: { 'Upload-Offset': String(job.offset), 'Content-Type': 'application/octet-stream' } });
       job.offset = result.offset; render();
     }
+    if (job.state !== 'running') return;
     job.message = 'Finalisation SFTP…'; render();
     const done = await request(`/uploads/${job.id}/complete`, { method: 'POST', data: {} });
     if (done.status !== 'complete') throw new Error('Finalisation non confirmée');
@@ -97,31 +108,66 @@ async function run(job) {
   }
 }
 let dialogQueue = Promise.resolve();
-function conflict(path) {
-  const pending = dialogQueue.then(() => collisionChoice || new Promise((resolve) => {
+function conflict(path, signal) {
+  const pending = dialogQueue.then(() => signal.aborted ? 'cancel' : collisionChoice || new Promise((resolve) => {
     const dialog = document.createElement('dialog'); dialog.className = 'dialog conflict-dialog';
+    const finish = (value) => { signal.removeEventListener('abort', abort); dialog.remove(); resolve(value); };
+    const abort = () => finish('cancel');
+    signal.addEventListener('abort', abort, { once: true });
     const title = document.createElement('h2'); title.textContent = 'Ce nom existe déjà';
     const description = document.createElement('p'); description.textContent = `${path} — aucun fichier ne sera écrasé.`;
     const label = document.createElement('label'), check = document.createElement('input'); check.type = 'checkbox'; label.append(check, ' Appliquer aux prochains conflits');
     const actions = document.createElement('div'); actions.className = 'dialog-actions';
     for (const [value, name] of [['cancel', 'Annuler'], ['skip', 'Ignorer'], ['both', 'Conserver les deux']]) {
       const button = document.createElement('button'); button.textContent = name; button.className = value === 'both' ? 'primary' : 'secondary';
-      button.onclick = () => { if (check.checked) collisionChoice = value; dialog.close(); dialog.remove(); resolve(value); }; actions.append(button);
+      button.onclick = () => { if (check.checked) collisionChoice = value; finish(value); }; actions.append(button);
     }
-    dialog.addEventListener('cancel', (e) => { e.preventDefault(); dialog.remove(); resolve('cancel'); });
+    dialog.addEventListener('cancel', (e) => { e.preventDefault(); finish('cancel'); });
     dialog.append(title, description, label, actions); document.body.append(dialog); dialog.showModal();
   }));
   dialogQueue = pending.then(() => undefined); return pending;
 }
-async function cancel(job) {
-  job.state = 'cancelled'; job.controller?.abort(); job.message = 'Annulation…'; render();
-  try { if (job.id) await request(`/uploads/${job.id}`, { method: 'DELETE' }); job.file = null; job.message = 'Annulé'; }
-  catch (e) { job.state = 'error'; job.message = e.message; }
+function stop(job) {
+  job.state = 'cancelled'; job.controller?.abort(); job.message = 'Annulation…';
+}
+function cancel(job) {
+  if (job.cancelTask) return job.cancelTask;
+  stop(job);
+  job.cancelTask = (async () => {
+    try {
+      // Wait for reservations and finalization before deleting their journal.
+      await job.task;
+      if (job.id) {
+        try { await request(`/uploads/${job.id}`, { method: 'DELETE' }); }
+        catch (e) { if (e.status !== 404) throw e; }
+      }
+      job.file = null; job.state = 'cancelled'; job.message = 'Annulé'; return true;
+    } catch (e) { job.state = 'error'; job.message = e.message; return false; }
+    finally { delete job.cancelTask; render(); }
+  })();
   render();
+  return job.cancelTask;
+}
+async function purgeTransfers() {
+  if (purging || restoring || !jobs.size) return;
+  if (!window.confirm('Purger la liste des transferts ? Les imports en cours, en attente ou en pause seront annulés, y compris ceux des sessions précédentes affichés ici. Les fichiers déjà importés seront conservés.')) return;
+  purging = true; importGeneration++; collisionChoice = null;
+  const targets = [...jobs.values()];
+  // Stop the whole queue before waiting for any network cleanup.
+  for (const job of targets) stop(job);
+  render();
+  try {
+    for (const job of targets) {
+      if (await cancel(job)) jobs.delete(job.localId);
+      render();
+    }
+  } finally { purging = false; render(); pump(); }
 }
 function render() {
   const panel = $('transfer-panel'), list = $('transfer-list'); if (!panel || !list) return;
   panel.hidden = !jobs.size; list.replaceChildren();
+  const purge = $('purge-transfers');
+  if (purge) { purge.disabled = purging || restoring || !jobs.size; purge.textContent = purging ? 'Purge en cours…' : 'Purger la liste'; }
   for (const job of jobs.values()) {
     const row = document.createElement('div'); row.className = 'transfer-row';
     const title = document.createElement('strong'); title.textContent = job.path.split('/').pop();
@@ -133,11 +179,11 @@ function render() {
     const progress = document.createElement('progress'); progress.max = job.size || 1; progress.value = job.size ? job.offset : job.state === 'complete' ? 1 : 0;
     progress.setAttribute('aria-label', `Octets confirmés pour ${title.textContent}`);
     const actions = document.createElement('div'); actions.className = 'transfer-actions';
-    const button = (text, action) => { const b = document.createElement('button'); b.textContent = text; b.onclick = action; actions.append(b); };
+    const button = (text, action) => { const b = document.createElement('button'); b.textContent = text; b.onclick = action; b.disabled = purging || !!job.cancelTask; actions.append(b); };
     if (job.state === 'running') button('Pause', () => { job.state = 'paused'; job.message = 'En pause'; job.controller.abort(); render(); });
     if (['paused', 'error'].includes(job.state) && job.file) button('Reprendre', () => { job.state = 'queued'; pump(); render(); });
     if (!['complete', 'cancelled', 'skipped'].includes(job.state)) button('Annuler', () => cancel(job));
-    else button('Fermer', () => { jobs.delete(job.localId); if (job.id) request(`/uploads/${job.id}`, { method: 'DELETE' }).catch(() => {}); render(); });
+    else button('Fermer', async () => { if (await cancel(job)) jobs.delete(job.localId); render(); });
     row.append(title, info, progress, actions); list.append(row);
   }
 }
@@ -172,21 +218,31 @@ export function install() {
     document.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
     const target = e.target.closest?.('[data-folder]')?.dataset.folder || $('glassftp').dataset.path;
     if (!external(e)) { window.dispatchEvent(new CustomEvent('glassftp-move', { detail: target })); return; }
+    if (purging) return;
+    const generation = importGeneration;
     collisionChoice = null;
     // Capture handles synchronously; DataTransfer is cleared after this event returns.
     const entries = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
     const files = [...e.dataTransfer.files];
     try {
-      if (entries.length) for (const entry of entries) for await (const { file, relative } of readEntry(entry)) { await ensureParents(target, relative); enqueue(file, join(target, relative)); }
+      if (entries.length) {
+        importing: for (const entry of entries) for await (const { file, relative } of readEntry(entry)) {
+          if (generation !== importGeneration) break importing;
+          await ensureParents(target, relative);
+          if (generation !== importGeneration) break importing;
+          enqueue(file, join(target, relative));
+        }
+      }
       else for (const file of files) enqueue(file, join(target, file.name));
-    } catch (e) { showFailure('Import du dossier', e.message); }
+    } catch (e) { if (generation === importGeneration) showFailure('Import du dossier', e.message); }
   });
   $('minimize-transfers').onclick = () => $('transfer-panel').classList.toggle('minimized');
+  $('purge-transfers').onclick = purgeTransfers;
   const events = new EventSource('/api/v1/events');
   events.onopen = () => { $('connection-label').textContent = 'Connecté'; document.documentElement.dataset.connection = 'online'; notify('*'); };
   events.onerror = () => { $('connection-label').textContent = 'Reconnexion…'; document.documentElement.dataset.connection = 'offline'; };
   events.addEventListener('change', (e) => { try { notify(JSON.parse(e.data).path); } catch {} });
   window.addEventListener('focus', () => notify('*'));
   setInterval(() => { if (!document.hidden && !dirty) notify('*'); }, 60000);
-  request('/uploads').then(items => { for (const u of items) { const localId = u.id; jobs.set(localId, { ...u, localId, state: 'error', message: u.status === 'committing' ? 'Finalisation à vérifier côté serveur' : 'Session précédente — reprise disponible via l’API, ou annulez puis réimportez' }); } render(); }).catch(e => showFailure('Transferts en attente', e.message));
+  request('/uploads').then(items => { for (const u of items) { if ([...jobs.values()].some(job => job.id === u.id)) continue; const localId = u.id; jobs.set(localId, { ...u, localId, state: 'error', message: u.status === 'committing' ? 'Finalisation à vérifier côté serveur' : 'Session précédente — reprise disponible via l’API, ou annulez puis réimportez' }); } }).catch(e => showFailure('Transferts en attente', e.message)).finally(() => { restoring = false; render(); });
 }

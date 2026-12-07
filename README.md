@@ -1,4 +1,6 @@
-# GlassFTP
+# Pad-Drive
+
+[Déployer l’application : guide rapide](DEPLOYMENT.md)
 
 Explorateur SFTP partagé en Rust, pour un réseau local. Interface Leptos/WebAssembly, API Axum et accès aux fichiers exclusivement par SSH/SFTP. Aucun compte individuel, aucun CDN, aucune télémétrie ni service cloud.
 
@@ -20,6 +22,8 @@ Configurer les variables de [.env.example](.env.example). L’application ne cha
 Pour une connexion réelle, fournir `SFTP_USERNAME`, `SFTP_PASSWORD_FILE`, `SFTP_ROOT` et l’empreinte vérifiée `SFTP_HOST_KEY_SHA256`. Définir `APP_BASE_URL=http://127.0.0.1:8080`, `ASSET_DIRECTORY=dist` et un `DATABASE_PATH` accessible, puis lancer `target/release/glassftp-server`. Le démarrage échoue si la connexion SFTP ou sa sécurité ne peut pas être validée. Il n’existe pas de mode de données fictives.
 
 ## Tester sans votre serveur
+
+Les tests de la file d’imports (purge, annulation et courses réseau simulées) utilisent Node.js ≥ 20, sans dépendance supplémentaire : `node --test tests/transfers.test.mjs`.
 
 ```sh
 cargo test --locked
@@ -56,3 +60,11 @@ tests           fixture SFTP et tests HTTP de bout en bout
 ```
 
 Les favoris et les récents sont locaux au navigateur. Les fichiers, les transferts et la corbeille sont partagés. Toute personne autorisée sur le réseau dispose des capacités du compte SFTP commun.
+
+## Identité visuelle PAD
+
+L’interface reprend le design classique de **pad-stockage** (`src/admin/plein-quai.css`) : palette bleu-vert, navigation latérale, DM Sans et titres Barlow Condensed, en clair et en sombre.
+
+Les valeurs communes sont dans [`assets/pad-theme.css`](assets/pad-theme.css). Garder cette base identique dans Pad-Drive, Pad-Ticket et PadTodo ; les styles propres à chaque outil restent dans sa feuille principale. Les polices et leurs licences sont embarquées dans [`assets/fonts/`](assets/fonts/), sans requête vers un service de polices externe.
+
+Le logo de **Pad-Drive** représente un disque dur avec plateau et bras de lecture. Sa source est [`assets/logo.svg`](assets/logo.svg) ; le favicon [`assets/favicon.svg`](assets/favicon.svg) reprend exactement le même dessin. Le symbole doit rester distinct de ceux des autres applications, y compris en monochrome et en navigation compacte.

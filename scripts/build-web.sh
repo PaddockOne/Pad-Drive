@@ -8,4 +8,6 @@ if [ -x .tools/bin/wasm-bindgen ]; then
 else
   wasm-bindgen --target web --out-dir dist/pkg target/wasm32-unknown-unknown/release/glassftp_web.wasm
 fi
-cp assets/index.html assets/boot.js assets/bridge.js assets/style.css assets/favicon.svg dist/
+cp assets/index.html assets/boot.js assets/bridge.js assets/style.css assets/pad-theme.css assets/favicon.svg assets/logo.svg dist/
+mkdir -p dist/fonts
+cp assets/fonts/* dist/fonts/

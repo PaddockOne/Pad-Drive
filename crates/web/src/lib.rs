@@ -244,7 +244,7 @@ fn App() -> impl IntoView {
                 <footer class="statusbar"><span class="connection"><i></i><span id="connection-label">"Connexion…"</span></span><span>"Espace d’équipe · SFTP"</span><button on:click=move |_|s.details.update(|v|*v=!*v)>"Détails"</button></footer>
             </main>
         </div>
-        <aside id="transfer-panel" class="transfer-panel" hidden><div class="transfer-heading"><h3>"Transferts"</h3><button id="minimize-transfers" title="Réduire les transferts">"−"</button></div><div id="transfer-list"></div></aside>
+        <aside id="transfer-panel" class="transfer-panel" hidden><div class="transfer-heading"><h3>"Transferts"</h3><div class="transfer-heading-actions"><button id="purge-transfers" disabled title="Annuler les imports restants et vider la liste">"Purger la liste"</button><button id="minimize-transfers" title="Réduire les transferts">"−"</button></div></div><div id="transfer-list"></div></aside>
         <Show when=move ||!s.notice.get().is_empty()><div class="toast" role="status"><span>"✓ "{move ||s.notice.get()}</span><button title="Fermer la notification" on:click=move |_|s.notice.set(String::new())>"×"</button></div></Show>
         <views::Dialogs state=s/><views::Preview state=s/><views::ContextMenu state=s/>
     }

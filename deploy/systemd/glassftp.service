@@ -1,5 +1,5 @@
 [Unit]
-Description=GlassFTP shared SFTP explorer
+Description=Pad-Drive shared SFTP explorer
 After=network.target ssh.service
 StartLimitIntervalSec=60
 StartLimitBurst=5

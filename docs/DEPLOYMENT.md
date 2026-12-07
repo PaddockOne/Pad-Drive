@@ -69,7 +69,7 @@ sudo systemctl reload ssh
 sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
 ```
 
-Garder la session SSH d’administration ouverte et tester une deuxième session avant de se déconnecter. Copier l’empreinte obtenue **directement sur le serveur** dans `SFTP_HOST_KEY_SHA256`. Ne pas approuver aveuglément une clé obtenue par le réseau. Si plusieurs algorithmes de clé hôte sont proposés, vérifier que le client négocie bien la clé épinglée ; utiliser la clé Ed25519 de préférence. La rotation des clés exige une mise à jour explicite de la configuration et un redémarrage de GlassFTP.
+Garder la session SSH d’administration ouverte et tester une deuxième session avant de se déconnecter. Copier l’empreinte obtenue **directement sur le serveur** dans `SFTP_HOST_KEY_SHA256`. Ne pas approuver aveuglément une clé obtenue par le réseau. Si plusieurs algorithmes de clé hôte sont proposés, vérifier que le client négocie bien la clé épinglée ; utiliser la clé Ed25519 de préférence. La rotation des clés exige une mise à jour explicite de la configuration et un redémarrage de Pad-Drive.
 
 Les répertoires `.glassftp/uploads` et `.glassftp/trash` sont créés via SFTP au premier démarrage avec mode 0700. Ils doivent rester sur le même filesystem que les fichiers partagés. Ne pas y placer de montage distinct. Les symlinks ne sont pas utilisables depuis l’application.
 
@@ -119,7 +119,7 @@ Faire valider le fichier avec `nft -c -f fichier-adapte.nft`, garder une console
 
 ## 8. Recette avant ouverture à l’équipe
 
-- Vérifier `ss -ltnp` : GlassFTP uniquement sur 127.0.0.1:8080 ; aucun port de fixture.
+- Vérifier `ss -ltnp` : Pad-Drive uniquement sur 127.0.0.1:8080 ; aucun port de fixture.
 - Tester HTTPS depuis un poste LAN autorisé et le refus depuis un réseau non autorisé.
 - Vérifier le refus d’une mauvaise empreinte SSH, puis restaurer la configuration correcte.
 - Exécuter les cas de `docs/STATUS.md` contre votre OpenSSH, dans une racine de recette jetable.
@@ -131,7 +131,7 @@ La fixture automatisée valide le protocole, mais ne remplace pas cette recette 
 
 ## Sauvegarder, restaurer et mettre à jour
 
-La corbeille n’est pas une sauvegarde. Sauvegarder ensemble les fichiers SFTP (y compris `.glassftp/trash`), les métadonnées SQLite, la configuration et les secrets dans un stockage chiffré soumis à contrôle d’accès. Pour une sauvegarde cohérente simple, arrêter GlassFTP et suspendre les clients SFTP externes le temps d’un snapshot filesystem. Pour une sauvegarde SQLite à chaud, utiliser l’API backup ou `sqlite3 ... '.backup ...'`, jamais copier uniquement le `.sqlite` en ignorant son WAL.
+La corbeille n’est pas une sauvegarde. Sauvegarder ensemble les fichiers SFTP (y compris `.glassftp/trash`), les métadonnées SQLite, la configuration et les secrets dans un stockage chiffré soumis à contrôle d’accès. Pour une sauvegarde cohérente simple, arrêter Pad-Drive et suspendre les clients SFTP externes le temps d’un snapshot filesystem. Pour une sauvegarde SQLite à chaud, utiliser l’API backup ou `sqlite3 ... '.backup ...'`, jamais copier uniquement le `.sqlite` en ignorant son WAL.
 
 Avant mise à jour, construire/tester dans un dossier séparé, sauvegarder l’état, arrêter le service, remplacer **ensemble** binaire et `dist`, puis redémarrer et vérifier `/health` via Nginx. Conserver la version précédente pour rollback. Le format SQLite V1 est une table de documents versionnée par le code ; aucune migration incompatible n’est fournie à ce stade.
 

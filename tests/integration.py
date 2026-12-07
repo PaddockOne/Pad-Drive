@@ -82,7 +82,7 @@ def main():
     (shared / 'Documents').mkdir()
     (shared / 'Images').mkdir()
     (shared / 'Projets').mkdir()
-    (shared / 'Bienvenue.md').write_text('# Bienvenue dans GlassFTP\n\nVos fichiers restent sur votre réseau local.\n', encoding='utf-8')
+    (shared / 'Bienvenue.md').write_text('# Bienvenue dans Pad-Drive\n\nVos fichiers restent sur votre réseau local.\n', encoding='utf-8')
     (shared / 'exemple.rs').write_text('fn main() {\n    println!("Bonjour, équipe !");\n}\n', encoding='utf-8')
     (shared / 'denied').mkdir()
     (work / 'outside.txt').write_text('PRIVATE TEST SENTINEL')
