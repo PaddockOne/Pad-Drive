@@ -2,9 +2,13 @@
 
 [Déployer l’application : guide rapide](DEPLOYMENT.md)
 
-Explorateur SFTP partagé en Rust, pour un réseau local. Interface Leptos/WebAssembly, API Axum et accès aux fichiers exclusivement par SSH/SFTP. Aucun compte individuel, aucun CDN, aucune télémétrie ni service cloud.
+Explorateur SFTP partagé en Rust, pour un réseau local. Interface Leptos/WebAssembly, API Axum et accès aux fichiers par SSH/SFTP. Les membres de l’équipe se connectent avec leur compte GitHub.
 
-**État : première version de développement fonctionnelle, non encore qualifiée pour la production.** Le backend et le frontend compilent. Les essais locaux utilisent un véritable serveur SSH/SFTP de test Paramiko, pas un remplacement du stockage dans l’application. Un aller-retour de 2 Gio avec comparaison SHA-256 et cinq clients simultanés ont été vérifiés. La qualification OpenSSH/Nginx/Debian 13 reste à effectuer. Voir [l’état détaillé et les mesures](docs/STATUS.md).
+Les essais locaux utilisent un serveur SSH/SFTP de test Paramiko. Un aller-retour de 2 Gio avec comparaison SHA-256 et cinq clients simultanés ont été vérifiés. Voir [l’état détaillé et les mesures](docs/STATUS.md).
+
+## Télécharger plusieurs fichiers
+
+Dans l’explorateur, utilisez **Ctrl/⌘ + clic** ou activez **Sélection multiple**. Une fois au moins deux fichiers sélectionnés, le bouton **Télécharger … fichiers (ZIP)** apparaît. L’archive `PadDrive.zip` contient les fichiers sélectionnés et leur arborescence sous `PadDrive/`, jusqu’à 200 fichiers par téléchargement.
 
 ## Démarrer
 
@@ -61,7 +65,7 @@ deploy          exemples Nginx, OpenSSH, systemd et nftables
 tests           fixture SFTP et tests HTTP de bout en bout
 ```
 
-Les favoris et les récents sont locaux au navigateur. Les fichiers, les transferts et la corbeille sont partagés. Toute personne autorisée sur le réseau dispose des capacités du compte SFTP commun.
+Les favoris et les récents sont locaux au navigateur. Les collaborateurs autorisés partagent les fichiers, les transferts et la corbeille via le compte SFTP commun.
 
 ## Identité visuelle PAD
 

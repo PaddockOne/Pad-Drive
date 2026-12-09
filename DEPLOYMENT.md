@@ -61,7 +61,7 @@ Depuis un poste autorisé, remplacer le domaine et vérifier :
 curl --fail https://drive.equipe.lan/health
 ```
 
-Importer, télécharger puis supprimer un fichier de recette ; vérifier sa restauration depuis la corbeille. Le succès de `/health` ne remplace pas ces essais SFTP.
+Importer deux fichiers de recette. Vérifier un téléchargement individuel, puis sélectionner les deux fichiers et ouvrir l’archive ZIP téléchargée. Supprimer un fichier et vérifier sa restauration depuis la corbeille.
 
 ## 5. Mettre à jour une installation existante
 

@@ -18,6 +18,8 @@ pub async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Resp
     }
     let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let write = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    // The browser submits the archive selection as a native download form.
+    let archive_form = req.method() == Method::POST && req.uri().path() == crate::archive::ROUTE;
     let navigation = !write
         && h.get("sec-fetch-mode").is_some_and(|s| s == "navigate")
         && (req.uri().path() == "/api/auth/callback" || !req.uri().path().starts_with("/api/"));
@@ -26,7 +28,8 @@ pub async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Resp
             || h.get("sec-fetch-site").is_some_and(|s| s == "cross-site")
             || (write
                 && (origin != Some(app.config.origin.as_str())
-                    || h.get("x-glassftp").and_then(|v| v.to_str().ok()) != Some("1"))))
+                    || (!archive_form
+                        && h.get("x-glassftp").and_then(|v| v.to_str().ok()) != Some("1")))))
     {
         return Error(
             StatusCode::FORBIDDEN,
@@ -45,7 +48,14 @@ pub async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Resp
     }
     let mut response = next.run(req).await;
     let h = response.headers_mut();
-    h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    let csp = if archive_form {
+        // The archive response must be allowed in PadDrive's download iframe.
+        "default-src 'none'; frame-ancestors 'self'"
+    } else {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    };
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(csp));
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

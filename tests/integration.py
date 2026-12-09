@@ -6,6 +6,7 @@ The fixture uses temporary data and random credentials, only on loopback.
 import concurrent.futures
 import hashlib
 import http.client
+import io
 import json
 import os
 import secrets
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import zipfile
 from pathlib import Path
 from sftp_fixture import start
 
@@ -36,6 +38,7 @@ def request(method, path, data=None, headers=None, expected=200):
     connection = http.client.HTTPConnection('127.0.0.1', APP_PORT, timeout=45)
     h = {'Origin': BASE, 'X-GlassFTP': '1', 'Cookie': 'paddrive-session=' + TEST_SESSION}
     h.update(headers or {})
+    h = {name: value for name, value in h.items() if value is not None}
     if data is not None and not isinstance(data, bytes):
         data = json.dumps(data).encode()
         h['Content-Type'] = 'application/json'
@@ -47,6 +50,12 @@ def request(method, path, data=None, headers=None, expected=200):
     result_headers = dict(response.getheaders())
     connection.close()
     return result, result_headers
+
+
+def request_archive(paths, headers=None, expected=200):
+    body = urllib.parse.urlencode({'paths': json.dumps(paths, ensure_ascii=False)}).encode()
+    form_headers = {'Content-Type': 'application/x-www-form-urlencoded', 'X-GlassFTP': None}
+    return request('POST', '/api/v1/download/archive', body, form_headers | (headers or {}), expected)
 
 
 def get_info(path):
@@ -165,6 +174,29 @@ def main():
         check('HTTP range exact bytes', partial == data[17:1025] and headers['content-range'] == f'bytes 17-1024/{len(data)}')
         request('GET', '/api/v1/download?path=' + urllib.parse.quote('/Équipe/data.bin'), headers={'Cookie': 'paddrive-session=' + TEST_SESSION, 'Range': f'bytes={len(data)}-'}, expected=416)
         check('unsatisfiable range rejected', True)
+        archive_entries = {
+            'Équipe/data.bin': data,
+            'Documents/été + % & #.txt': 'Été dans les documents'.encode(),
+            'Images/été + % & #.txt': b'',
+        }
+        for name, content in list(archive_entries.items())[1:]:
+            upload('/' + name, content)
+        paths = ['/' + name for name in archive_entries]
+        archive, headers = request_archive(paths + [paths[0]])
+        check('group download is a ZIP attachment', headers['content-type'] == 'application/zip' and headers['content-disposition'].startswith('attachment;'))
+        with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+            check('ZIP preserves file contents, UTF-8 paths, duplicate names and empty files',
+                  sorted(zipped.namelist()) == sorted('PadDrive/' + name for name in archive_entries)
+                  and all(zipped.read('PadDrive/' + name) == content for name, content in archive_entries.items()))
+        for selection, status in [([], 400), (['/Bienvenue.md'] * 201, 400), (['/Documents'], 400),
+                                  (['/Bienvenue.md', '/missing'], 404), (['/escape'], 403), (['/../outside.txt'], 400)]:
+            request_archive(selection, expected=status)
+        check('ZIP rejects invalid, oversized and unavailable selections', True)
+        for headers in [{'Origin': None}, {'Origin': 'https://evil.invalid'}, {'Sec-Fetch-Site': 'cross-site'}]:
+            request_archive(paths, headers, expected=403)
+        request_archive(paths, {'Cookie': None}, expected=401)
+        request('POST', '/api/v1/folders', {'path': '/without-csrf-header'}, {'X-GlassFTP': None}, expected=403)
+        check('ZIP requires a same-origin authenticated request and writes retain their CSRF header', True)
         upload('/Équipe/notes.txt', b'initial')
         text = request('GET', '/api/v1/text?path=' + urllib.parse.quote('/Équipe/notes.txt'))[0]
         saved = request('PUT', '/api/v1/text', text | {'content': 'updated'})[0]

@@ -4,6 +4,7 @@ use crate::{
 };
 use glassftp_shared::*;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 #[component]
@@ -91,24 +92,90 @@ pub fn FileArt(entry: Entry) -> impl IntoView {
 #[component]
 pub fn Files(state: State) -> impl IntoView {
     let s = state;
-    view! {<div class="file-tools"><span>{move ||if s.search.get().is_empty(){"Fichiers et dossiers".into()}else{format!("{} résultat(s) sur cette page",s.visible().len())}}</span><select aria-label="Trier les fichiers" on:change=move |e|s.sort.set(event_target_value(&e))><option value="name">"Nom · A à Z"</option><option value="modified">"Plus récents"</option><option value="size">"Plus volumineux"</option></select></div>
+    let selecting = RwSignal::new(false);
+    let download_submitted = RwSignal::new(false);
+    let archive_error = RwSignal::new(None::<String>);
+    let selected_files = Memo::new(move |_| {
+        let selected = s.selected.read();
+        s.entries.with(|entries| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry.kind == FileKind::File
+                        && selected.iter().any(|path| path == entry.path.as_str())
+                })
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    view! {<div class="file-tools">
+        <span>{move ||if s.search.get().is_empty(){"Fichiers et dossiers".into()}else{format!("{} résultat(s) sur cette page",s.visible().len())}}</span>
+        <div class="file-tool-actions">
+            <button type="button" class="secondary file-selection-toggle"
+                aria-pressed=move ||selecting.get().to_string()
+                disabled=move ||!selecting.get() && s.visible().is_empty()
+                on:click=move |_|selecting.update(|value|*value=!*value)>"Sélection multiple"</button>
+            <Show when=move ||selected_files.with(|files|files.len() > 1)>
+                <form id="archive-selection" method="post" action="/api/v1/download/archive" target="archive-download"
+                    on:submit=move |_| { archive_error.set(None); download_submitted.set(true); }>
+                    <input type="hidden" name="paths" prop:value=move ||selected_files.with(|files|serde_json::to_string(files).unwrap_or_default())/>
+                    <button type="submit" class="primary">
+                        <Icon name="download"/>
+                        {move ||selected_files.with(|files|format!("Télécharger {} fichiers (ZIP)",files.len()))}
+                    </button>
+                </form>
+            </Show>
+            <select aria-label="Trier les fichiers" on:change=move |e|s.sort.set(event_target_value(&e))><option value="name">"Nom · A à Z"</option><option value="modified">"Plus récents"</option><option value="size">"Plus volumineux"</option></select>
+        </div>
+    </div>
+    <iframe name="archive-download" title="Téléchargement de l’archive" hidden
+        on:load=move |event| {
+            if !download_submitted.get_untracked() {return;}
+            let document = event.current_target()
+                .and_then(|target|target.dyn_into::<web_sys::HtmlIFrameElement>().ok())
+                .and_then(|frame|frame.content_document());
+            if document.as_ref().and_then(|document|document.url().ok()).as_deref()==Some("about:blank") {return;}
+            download_submitted.set(false);
+            // A download keeps the frame's document unchanged. A document load is an error response.
+            let message = document.and_then(|document|document.body())
+                .and_then(|body|body.text_content())
+                .and_then(|text|serde_json::from_str::<ApiError>(&text).ok())
+                .map(|error|error.message)
+                .unwrap_or_else(||"L’archive n’a pas pu être téléchargée. Réessayez.".into());
+            archive_error.set(Some(message));
+        }/>
+    {move ||archive_error.get().map(|message|view!{<div class="error-banner" role="alert"><span>{message}</span><button type="button" title="Fermer l’erreur" on:click=move |_|archive_error.set(None)>"×"</button></div>})}
     <Show when=move ||!s.visible().is_empty() fallback=move ||view!{<div class="empty-state"><div class="empty-icon"><Icon name="folder"/></div><h2>{move ||if s.search.get().is_empty(){"Un peu d’espace pour vos idées"}else{"Aucun résultat"}}</h2><p>"Glissez vos fichiers ici ou importez-les depuis votre ordinateur."</p><button class="primary" aria-label="Importer des fichiers" on:click=move |_|pick_files(s.path.get_untracked().as_str(),false)>"Importer des fichiers"</button><button class="text-button" on:click=move |_|pick_files(s.path.get_untracked().as_str(),true)>"Importer un dossier"</button></div>}>
     <div class="file-list-head" class:hidden=move ||s.grid.get()><button on:click=move |_|s.sort.set("name".into())>"Nom"</button><span>"Type"</span><button on:click=move |_|s.sort.set("size".into())>"Taille"</button><button on:click=move |_|s.sort.set("modified".into())>"Modification"</button></div>
-    <div class="files" class:list=move ||!s.grid.get()>{move ||s.visible().into_iter().map(move |e|view!{<FileCard entry=e state=s/>}).collect_view()}</div></Show>}
+    <div class="files" class:list=move ||!s.grid.get()>{move ||s.visible().into_iter().map(move |e|view!{<FileCard entry=e state=s selecting=selecting/>}).collect_view()}</div></Show>}
 }
 #[component]
-fn FileCard(entry: Entry, state: State) -> impl IntoView {
+fn FileCard(entry: Entry, state: State, selecting: RwSignal<bool>) -> impl IntoView {
     let s = state;
     let e = entry;
     let click = e.clone();
     let open = e.clone();
+    let keyboard = e.clone();
     let menu = e.clone();
     let fav = e.clone();
     let select_path = e.path.as_str().to_string();
+    let pressed_path = select_path.clone();
     let star_path = select_path.clone();
     let folder = e.kind == FileKind::Directory;
-    view! {<article class="file-card" class:selected=move ||s.selected.get().contains(&select_path) tabindex="0" role="button" aria-label=e.name.clone() draggable="true" data-entry=e.path.as_str().to_owned() data-folder=if folder{e.path.as_str().to_string()}else{String::new()}
-        on:click=move |event|s.select(&click,event.ctrl_key()||event.meta_key(),event.shift_key()) on:dblclick=move |_|s.open(open.clone())
+    view! {<article class="file-card" class:selected=move ||s.selected.with(|paths|paths.contains(&select_path)) tabindex="0" role="button" aria-label=e.name.clone() aria-pressed=move ||s.selected.with(|paths|paths.contains(&pressed_path)).to_string() draggable="true" data-entry=e.path.as_str().to_owned() data-folder=if folder{e.path.as_str().to_string()}else{String::new()}
+        on:click=move |event|s.select(&click,selecting.get_untracked()||event.ctrl_key()||event.meta_key(),event.shift_key())
+        on:dblclick=move |_|if !selecting.get_untracked(){s.open(open.clone());}
+        on:keydown=move |event| {
+            if event.target() != event.current_target() {return;}
+            match event.key().as_str() {
+                " " => s.select(&keyboard,true,event.shift_key()),
+                "Enter" if selecting.get_untracked() => s.select(&keyboard,true,event.shift_key()),
+                "Enter" => s.open(keyboard.clone()),
+                _ => return,
+            }
+            event.prevent_default();
+            event.stop_propagation();
+        }
         on:contextmenu=move |event|{event.prevent_default();if !s.selected.get_untracked().iter().any(|p|p==menu.path.as_str()){s.select(&menu,false,false);}s.menu.set(Some((event.client_x(),event.client_y())));}>
         <div class="art-wrap"><FileArt entry=e.clone()/></div><div class="file-name"><strong title=e.name.clone()>{e.name.clone()}</strong><small>{if folder{"Dossier".into()}else{human_size(e.size)}}</small></div><span class="file-type">{if folder{"Dossier".into()}else{e.name.rsplit('.').next().unwrap_or("Fichier").to_uppercase()}}</span><span class="file-size">{if folder{"—".into()}else{human_size(e.size)}}</span><span class="file-date">{date(e.modified)}</span><button class="favorite-button" class:starred=move ||s.favorites.get().contains(&star_path) title="Ajouter ou retirer des favoris" on:click=move |event|{event.stop_propagation();s.favorite(fav.clone());}><Icon name="star"/></button>
     </article>}
@@ -117,8 +184,17 @@ fn FileCard(entry: Entry, state: State) -> impl IntoView {
 pub fn Inspector(state: State) -> impl IntoView {
     let s = state;
     view! {<aside class="inspector"><div class="inspector-title"><strong>"Détails"</strong><button title="Masquer les détails" on:click=move |_|s.details.set(false)>"×"</button></div>{move ||{
-        let ids=s.selected.get();let e=s.entries.get().into_iter().find(|e|ids.contains(&e.path.as_str().to_string()));
-        if let Some(e)=e{let open=e.clone();let favorite=e.clone();let mime=e.mime.clone();view!{<div class="inspector-art"><FileArt entry=e.clone()/></div><h2>{e.name.clone()}</h2><p class="detail-caption">{if e.kind==FileKind::Directory{"Dossier partagé".into()}else{mime}}</p><div class="detail-actions"><button class="primary" on:click=move |_|s.open(open.clone())>"Ouvrir"</button><button title="Favori" on:click=move |_|s.favorite(favorite.clone())><Icon name="star"/></button></div><dl><dt>"Taille"</dt><dd>{human_size(e.size)}</dd><dt>"Créé par"</dt><dd>{e.audit.as_ref().and_then(|a|a.created_by.clone()).unwrap_or_else(||"Auteur inconnu".into())}</dd><dt>"Créé le"</dt><dd>{e.audit.as_ref().and_then(|a|a.created_at).map(date).unwrap_or_else(||"Date inconnue".into())}</dd><dt>"Modifié par"</dt><dd>{e.audit.as_ref().and_then(|a|a.updated_by.clone()).unwrap_or_else(||"Auteur inconnu".into())}</dd><dt>"Modifié le"</dt><dd>{date(e.audit.as_ref().map(|a|a.updated_at).unwrap_or(e.modified))}</dd><dt>"Emplacement"</dt><dd class="detail-path">{e.path.as_str().to_string()}</dd><dt>"Partage"</dt><dd><span class="shared-dot"></span>"Toute l’équipe"</dd></dl><div class="inspector-links"><a href=download_url(&e.path,false)><Icon name="download"/>"Télécharger"</a><button on:click=move |_|s.ask("rename")>"Renommer"</button><button class="danger" on:click=move |_|s.ask("trash")><Icon name="trash"/>"Placer dans la corbeille"</button></div>}.into_any()}
+        let ids=s.selected.get();
+        let entries=s.entries.get();
+        let is_selected=|entry: &&Entry|ids.iter().any(|path|path==entry.path.as_str());
+        let selected_files=entries.iter().filter(is_selected).filter(|entry|entry.kind==FileKind::File).collect::<Vec<_>>();
+        let download=match selected_files.as_slice(){
+            []=>None,
+            [file]=>Some(view!{<a href=download_url(&file.path,false)><Icon name="download"/>"Télécharger"</a>}.into_any()),
+            _=>Some(view!{<button type="submit" form="archive-selection"><Icon name="download"/>"Télécharger en ZIP"</button>}.into_any()),
+        };
+        let e=entries.iter().find(is_selected).cloned();
+        if let Some(e)=e{let open=e.clone();let favorite=e.clone();let mime=e.mime.clone();view!{<div class="inspector-art"><FileArt entry=e.clone()/></div><h2>{e.name.clone()}</h2><p class="detail-caption">{if e.kind==FileKind::Directory{"Dossier partagé".into()}else{mime}}</p><div class="detail-actions"><button class="primary" on:click=move |_|s.open(open.clone())>"Ouvrir"</button><button title="Favori" on:click=move |_|s.favorite(favorite.clone())><Icon name="star"/></button></div><dl><dt>"Taille"</dt><dd>{human_size(e.size)}</dd><dt>"Créé par"</dt><dd>{e.audit.as_ref().and_then(|a|a.created_by.clone()).unwrap_or_else(||"Auteur inconnu".into())}</dd><dt>"Créé le"</dt><dd>{e.audit.as_ref().and_then(|a|a.created_at).map(date).unwrap_or_else(||"Date inconnue".into())}</dd><dt>"Modifié par"</dt><dd>{e.audit.as_ref().and_then(|a|a.updated_by.clone()).unwrap_or_else(||"Auteur inconnu".into())}</dd><dt>"Modifié le"</dt><dd>{date(e.audit.as_ref().map(|a|a.updated_at).unwrap_or(e.modified))}</dd><dt>"Emplacement"</dt><dd class="detail-path">{e.path.as_str().to_string()}</dd><dt>"Partage"</dt><dd><span class="shared-dot"></span>"Toute l’équipe"</dd></dl><div class="inspector-links">{download}<button on:click=move |_|s.ask("rename")>"Renommer"</button><button class="danger" on:click=move |_|s.ask("trash")><Icon name="trash"/>"Placer dans la corbeille"</button></div>}.into_any()}
         else{view!{<div class="inspector-empty"><div class="orb-file"><Icon name="file"/></div><h3>"Chaque fichier a son histoire"</h3><p>"Sélectionnez un élément pour afficher ses détails et les actions disponibles."</p></div><div class="keyboard-tip"><kbd>"⌘"</kbd><span>"ou Ctrl + clic pour sélectionner plusieurs éléments"</span></div>}.into_any()}
     }}</aside>}
 }

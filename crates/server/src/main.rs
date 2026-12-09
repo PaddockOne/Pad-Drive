@@ -1,3 +1,4 @@
+mod archive;
 mod audit;
 mod auth;
 mod config;
@@ -86,6 +87,7 @@ fn router(app: App) -> Router {
         .route("/api/v1/trash/{id}", axum::routing::delete(files::purge))
         .route("/api/v1/text", get(files::text).put(files::save_text))
         .route("/api/v1/download", get(files::download))
+        .route(archive::ROUTE, post(archive::download))
         .route("/api/v1/events", get(files::events))
         .route("/api/v1/uploads", post(uploads::create).get(uploads::list))
         .route(

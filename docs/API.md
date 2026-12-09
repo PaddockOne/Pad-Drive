@@ -20,6 +20,7 @@ Les routes `/api/v1/` exigent une session GitHub PadDrive. Les écritures exigen
 | GET `/api/v1/text` | `path` | `{path,content,version}` ; version SHA-256 |
 | PUT `/api/v1/text` | `{path,content,version}` | Même structure après sauvegarde |
 | GET/HEAD `/api/v1/download` | `path`, `inline=false` | Flux, 200/206/416, `Accept-Ranges: bytes` |
+| POST `/api/v1/download/archive` | Formulaire URL-encodé, champ `paths` contenant un tableau JSON de chemins | Pièce jointe `PadDrive.zip`, 200 |
 | GET `/api/v1/events` | — | SSE `change`, JSON `{path}` ; heartbeat |
 | POST `/api/v1/uploads` | `{path,size}` | 201, transfert réservé |
 | GET `/api/v1/uploads` | — | Transferts non finalisés partagés |
@@ -51,5 +52,7 @@ Rétention : les transferts actifs sans fragment confirmé depuis sept jours son
 Les erreurs applicatives ont la forme `{code,message}` : 400 entrée invalide, 403 chemin/origine interdit, 404 absent, 409 conflit, 413 limite, 422 opération non supportée, 429 concurrence saturée, 503 SFTP indisponible. Les rejets d’extracteur Axum et les erreurs Nginx peuvent encore être du texte ; le frontend dispose d’un fallback HTTP.
 
 Une seule plage HTTP est prise en charge, y compris `bytes=N-` et `bytes=-N`. Les plages multiples ou invalides reçoivent 416. L’ETag de métadonnées est faible ; une requête `If-Range` retourne la représentation complète. Un fichier modifié en place par un client SFTP externe pendant un download n’offre pas de snapshot cohérent.
+
+L’archive accepte jusqu’à 200 chemins de fichiers ordinaires et élimine les doublons. Elle restitue leur arborescence relative à la racine du stockage sous `PadDrive/`. Le serveur transmet le ZIP au fil des lectures SFTP. Il exige une session et l’`Origin` exact de PadDrive. Le formulaire de téléchargement peut être soumis directement par le navigateur sans en-tête `X-GlassFTP`.
 
 Les fichiers HTML, JS, SVG et autres contenus actifs sont des pièces jointes, jamais du HTML inséré dans l’interface. Les aperçus autorisés disposent d’une CSP sandbox. Le texte est rendu comme texte échappé. Aucun rendu Markdown HTML ni transcodage multimédia.

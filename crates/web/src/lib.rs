@@ -106,7 +106,7 @@ fn App() -> impl IntoView {
             let target = e
                 .target()
                 .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-            let typing = target.is_some_and(|el| {
+            let typing = target.as_ref().is_some_and(|el| {
                 matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
                     || el.get_attribute("contenteditable").is_some()
             });
@@ -175,7 +175,11 @@ fn App() -> impl IntoView {
                         s.ask("trash");
                     }
                 }
-                "Enter" => {
+                "Enter"
+                    if !target
+                        .as_ref()
+                        .is_some_and(|el| matches!(el.tag_name().as_str(), "A" | "BUTTON")) =>
+                {
                     e.prevent_default();
                     if let Some(e) = s.chosen().first() {
                         s.open(e.clone());
