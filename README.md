@@ -73,7 +73,7 @@ L’interface reprend le design classique de **pad-stockage** (`src/admin/plein-
 
 Les valeurs communes sont dans [`assets/pad-theme.css`](assets/pad-theme.css). Garder cette base identique dans Pad-Drive, Pad-Ticket et PadTodo ; les styles propres à chaque outil restent dans sa feuille principale. Les polices et leurs licences sont embarquées dans [`assets/fonts/`](assets/fonts/), sans requête vers un service de polices externe.
 
-Le logo de **Pad-Drive** représente un disque dur avec plateau et bras de lecture. Sa source est [`assets/logo.svg`](assets/logo.svg) ; le favicon [`assets/favicon.svg`](assets/favicon.svg) reprend exactement le même dessin. Le symbole doit rester distinct de ceux des autres applications, y compris en monochrome et en navigation compacte.
+Le logo de **Pad-Drive** représente Bernard coiffé d’une baie de stockage. Le sélecteur d’applications donne accès à l’atelier PadBernard. Sa source est [`assets/logo.svg`](assets/logo.svg) ; le favicon [`assets/favicon.svg`](assets/favicon.svg) reprend exactement le même dessin. Le symbole doit rester distinct de ceux des autres applications, y compris en monochrome et en navigation compacte.
 
 ## Navigation Pad Suite
 
