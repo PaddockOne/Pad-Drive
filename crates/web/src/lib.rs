@@ -110,6 +110,8 @@ fn App() -> impl IntoView {
                 matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
                     || el.get_attribute("contenteditable").is_some()
             });
+            let native_activation =
+                target.is_some_and(|el| matches!(el.tag_name().as_str(), "A" | "BUTTON"));
             if command && e.key().to_lowercase() == "s" && s.editing.get_untracked() {
                 e.prevent_default();
                 s.save();
@@ -175,11 +177,7 @@ fn App() -> impl IntoView {
                         s.ask("trash");
                     }
                 }
-                "Enter"
-                    if !target
-                        .as_ref()
-                        .is_some_and(|el| matches!(el.tag_name().as_str(), "A" | "BUTTON")) =>
-                {
+                "Enter" if !native_activation => {
                     e.prevent_default();
                     if let Some(e) = s.chosen().first() {
                         s.open(e.clone());

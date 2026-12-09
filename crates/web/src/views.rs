@@ -112,39 +112,58 @@ pub fn Files(state: State) -> impl IntoView {
         <span>{move ||if s.search.get().is_empty(){"Fichiers et dossiers".into()}else{format!("{} résultat(s) sur cette page",s.visible().len())}}</span>
         <div class="file-tool-actions">
             <button type="button" class="secondary file-selection-toggle"
-                aria-pressed=move ||selecting.get().to_string()
-                disabled=move ||!selecting.get() && s.visible().is_empty()
-                on:click=move |_|selecting.update(|value|*value=!*value)>"Sélection multiple"</button>
-            <Show when=move ||selected_files.with(|files|files.len() > 1)>
+                aria-pressed=move || selecting.get().to_string()
+                disabled=move || !selecting.get() && s.visible().is_empty()
+                on:click=move |_| selecting.update(|value| *value = !*value)
+            >
+                "Sélection multiple"
+            </button>
+            <select aria-label="Trier les fichiers" on:change=move |e|s.sort.set(event_target_value(&e))><option value="name">"Nom · A à Z"</option><option value="modified">"Plus récents"</option><option value="size">"Plus volumineux"</option></select>
+            <Show when=move || selected_files.with(|files| files.len() > 1)>
                 <form id="archive-selection" method="post" action="/api/v1/download/archive" target="archive-download"
-                    on:submit=move |_| { archive_error.set(None); download_submitted.set(true); }>
-                    <input type="hidden" name="paths" prop:value=move ||selected_files.with(|files|serde_json::to_string(files).unwrap_or_default())/>
+                    on:submit=move |_| {
+                        archive_error.set(None);
+                        download_submitted.set(true);
+                    }
+                >
+                    <input type="hidden" name="paths"
+                        prop:value=move || selected_files.with(|files| serde_json::to_string(files).unwrap_or_default())
+                    />
                     <button type="submit" class="primary">
                         <Icon name="download"/>
-                        {move ||selected_files.with(|files|format!("Télécharger {} fichiers (ZIP)",files.len()))}
+                        {move || selected_files.with(|files| format!("Télécharger {} fichiers (ZIP)", files.len()))}
                     </button>
                 </form>
             </Show>
-            <select aria-label="Trier les fichiers" on:change=move |e|s.sort.set(event_target_value(&e))><option value="name">"Nom · A à Z"</option><option value="modified">"Plus récents"</option><option value="size">"Plus volumineux"</option></select>
         </div>
     </div>
     <iframe name="archive-download" title="Téléchargement de l’archive" hidden
         on:load=move |event| {
-            if !download_submitted.get_untracked() {return;}
+            if !download_submitted.get_untracked() {
+                return;
+            }
             let document = event.current_target()
-                .and_then(|target|target.dyn_into::<web_sys::HtmlIFrameElement>().ok())
-                .and_then(|frame|frame.content_document());
-            if document.as_ref().and_then(|document|document.url().ok()).as_deref()==Some("about:blank") {return;}
+                .and_then(|target| target.dyn_into::<web_sys::HtmlIFrameElement>().ok())
+                .and_then(|frame| frame.content_document());
+            if document.as_ref().and_then(|document| document.url().ok()).as_deref() == Some("about:blank") {
+                return;
+            }
             download_submitted.set(false);
             // A download keeps the frame's document unchanged. A document load is an error response.
-            let message = document.and_then(|document|document.body())
-                .and_then(|body|body.text_content())
-                .and_then(|text|serde_json::from_str::<ApiError>(&text).ok())
-                .map(|error|error.message)
-                .unwrap_or_else(||"L’archive n’a pas pu être téléchargée. Réessayez.".into());
+            let message = document.and_then(|document| document.body())
+                .and_then(|body| body.text_content())
+                .and_then(|text| serde_json::from_str::<ApiError>(&text).ok())
+                .map(|error| error.message)
+                .unwrap_or_else(|| "L’archive n’a pas pu être téléchargée. Réessayez.".into());
             archive_error.set(Some(message));
-        }/>
-    {move ||archive_error.get().map(|message|view!{<div class="error-banner" role="alert"><span>{message}</span><button type="button" title="Fermer l’erreur" on:click=move |_|archive_error.set(None)>"×"</button></div>})}
+        }
+    />
+    {move || archive_error.get().map(|message| view! {
+        <div class="error-banner" role="alert">
+            <span>{message}</span>
+            <button type="button" title="Fermer l’erreur" on:click=move |_| archive_error.set(None)>"×"</button>
+        </div>
+    })}
     <Show when=move ||!s.visible().is_empty() fallback=move ||view!{<div class="empty-state"><div class="empty-icon"><Icon name="folder"/></div><h2>{move ||if s.search.get().is_empty(){"Un peu d’espace pour vos idées"}else{"Aucun résultat"}}</h2><p>"Glissez vos fichiers ici ou importez-les depuis votre ordinateur."</p><button class="primary" aria-label="Importer des fichiers" on:click=move |_|pick_files(s.path.get_untracked().as_str(),false)>"Importer des fichiers"</button><button class="text-button" on:click=move |_|pick_files(s.path.get_untracked().as_str(),true)>"Importer un dossier"</button></div>}>
     <div class="file-list-head" class:hidden=move ||s.grid.get()><button on:click=move |_|s.sort.set("name".into())>"Nom"</button><span>"Type"</span><button on:click=move |_|s.sort.set("size".into())>"Taille"</button><button on:click=move |_|s.sort.set("modified".into())>"Modification"</button></div>
     <div class="files" class:list=move ||!s.grid.get()>{move ||s.visible().into_iter().map(move |e|view!{<FileCard entry=e state=s selecting=selecting/>}).collect_view()}</div></Show>}
