@@ -1,3 +1,5 @@
+mod audit;
+mod auth;
 mod config;
 mod error;
 mod files;
@@ -26,6 +28,7 @@ use tower_http::services::ServeDir;
 pub struct App(Arc<Inner>);
 pub struct Inner {
     config: Config,
+    auth: auth::Auth,
     pool: glassftp_sftp::Pool,
     store: Store,
     mutation: AsyncMutex<()>,
@@ -67,6 +70,10 @@ pub fn now() -> u64 {
 fn router(app: App) -> Router {
     Router::new()
         .route("/health", get(files::health))
+        .route("/api/auth/github", get(auth::login))
+        .route("/api/auth/callback", get(auth::callback))
+        .route("/api/auth/me", get(auth::me))
+        .route("/api/auth/logout", post(auth::logout))
         .route("/api/v1/files", get(files::list))
         .route("/api/v1/files/info", get(files::info))
         .route("/api/v1/folders", post(files::mkdir))
@@ -111,6 +118,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App(Arc::new(Inner {
         transfers: Arc::new(Semaphore::new(config.transfers)),
         config,
+        auth: auth::Auth::new()?,
         pool,
         store,
         events,

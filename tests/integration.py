@@ -23,6 +23,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP_PORT, SFTP_PORT = 18080, 22222
 BASE = f'http://127.0.0.1:{APP_PORT}'
 passed = []
+TEST_SESSION = secrets.token_urlsafe(32)
 
 
 def check(name, condition):
@@ -33,7 +34,7 @@ def check(name, condition):
 
 def request(method, path, data=None, headers=None, expected=200):
     connection = http.client.HTTPConnection('127.0.0.1', APP_PORT, timeout=45)
-    h = {'Origin': BASE, 'X-GlassFTP': '1'}
+    h = {'Origin': BASE, 'X-GlassFTP': '1', 'Cookie': 'paddrive-session=' + TEST_SESSION}
     h.update(headers or {})
     if data is not None and not isinstance(data, bytes):
         data = json.dumps(data).encode()
@@ -93,18 +94,28 @@ def main():
     password = secrets.token_urlsafe(24)
     listener, transports = start(root, key, 'glassftp-test', password, SFTP_PORT)
     env = os.environ | {'APP_PORT': str(APP_PORT), 'APP_BASE_URL': BASE, 'SFTP_HOST': '127.0.0.1', 'SFTP_PORT': str(SFTP_PORT), 'SFTP_USERNAME': 'glassftp-test', 'SFTP_PASSWORD': password, 'SFTP_ROOT': '/shared', 'SFTP_HOST_KEY_SHA256': fingerprint, 'DATABASE_PATH': str(work / 'state.sqlite'), 'ASSET_DIRECTORY': str(REPO / 'dist'), 'SFTP_TIMEOUT_SECONDS': '5'}
-    binary = REPO / 'target/debug/glassftp-server'
+    # The test executable seeds an in-memory session under #[cfg(test)] only.
+    # The release/debug production binary has no authentication bypass.
+    artifacts = subprocess.check_output(['cargo', 'test', '--locked', '-p', 'glassftp-server', '--no-run', '--message-format=json'], cwd=REPO, text=True)
+    binary = next(Path(item['executable']) for line in artifacts.splitlines() if (item := json.loads(line)).get('executable') and item.get('profile', {}).get('test'))
+    command = [str(binary), '--exact', 'auth::tests::fixture_server', '--ignored', '--nocapture']
+    env.update(GITHUB_CLIENT_ID='Iv-fixture', GITHUB_CLIENT_SECRET='fixture-only', PAD_TEST_SESSION=TEST_SESSION)
     env['RUST_LOG'] = 'glassftp_server=info'
     log = (REPO / 'test-results/server.log').open('w')
     proc = None
     try:
         for field, invalid in [('SFTP_PASSWORD', 'wrong-password'), ('SFTP_HOST_KEY_SHA256', 'SHA256:' + 'A' * 43)]:
-            bad = subprocess.run([str(binary)], env=env | {field: invalid}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            bad = subprocess.run(command, env=env | {field: invalid}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             check(f'reject {field}', bad.returncode != 0)
-        proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=log)
+        proc = subprocess.Popen(command, env=env, stdout=log, stderr=log)
         wait_ready(proc)
         check('health uses real SFTP', request('GET', '/health')[0]['storage'] == 'sftp')
+        request('GET', '/api/v1/files?path=/', headers={'Cookie': ''}, expected=401)
+        request('GET', '/api/v1/download?path=/Bienvenue.md', headers={'Cookie': ''}, expected=401)
+        request('GET', '/api/v1/events', headers={'Cookie': ''}, expected=401)
+        check('anonymous listing, download and events rejected', True)
         listing = request('GET', '/api/v1/files?path=/')[0]
+        check('legacy files have no fabricated author', all(e.get('audit') is None for e in listing['entries']))
         check('listing hides internal areas and symlinks', all(not e['name'].startswith('.glassftp') and e['name'] != 'escape' for e in listing['entries']))
         for path in ['/../outside.txt', '/.glassftp/uploads', '/Documents/../Bienvenue.md']:
             request('GET', '/api/v1/files/info?path=' + urllib.parse.quote(path), expected=400)
@@ -119,6 +130,7 @@ def main():
         request('POST', '/api/v1/folders', {'path': '/Équipe'}, expected=201)
         request('POST', '/api/v1/folders', {'path': '/Équipe'}, expected=409)
         check('mkdir and explicit collision', True)
+        check('folder creator and date persisted', get_info('/Équipe')['audit']['created_by'] == 'alice' and get_info('/Équipe')['audit']['created_at'] > 0)
         data = bytes(range(256)) * 8192
         u, _ = request('POST', '/api/v1/uploads', {'path': '/Équipe/data.bin', 'size': len(data)}, expected=201)
         request('PATCH', f'/api/v1/uploads/{u["id"]}', data[:65536], {'Upload-Offset': '1'}, expected=409)
@@ -128,35 +140,37 @@ def main():
         check('offset validation and invisible partial upload', True)
         # Send an incomplete HTTP body. Committed offset must not advance.
         sock = socket.create_connection(('127.0.0.1', APP_PORT))
-        payload = f'PATCH /api/v1/uploads/{u["id"]} HTTP/1.1\r\nHost: 127.0.0.1:{APP_PORT}\r\nOrigin: {BASE}\r\nX-GlassFTP: 1\r\nUpload-Offset: 65536\r\nContent-Length: 131072\r\n\r\n'.encode() + data[65536:70000]
+        payload = f'PATCH /api/v1/uploads/{u["id"]} HTTP/1.1\r\nHost: 127.0.0.1:{APP_PORT}\r\nOrigin: {BASE}\r\nX-GlassFTP: 1\r\nCookie: paddrive-session={TEST_SESSION}\r\nUpload-Offset: 65536\r\nContent-Length: 131072\r\n\r\n'.encode() + data[65536:70000]
         sock.sendall(payload)
         sock.close()
         time.sleep(.2)
         check('interrupted chunk does not commit', request('GET', f'/api/v1/uploads/{u["id"]}')[0]['offset'] == 65536)
         events = http.client.HTTPConnection('127.0.0.1', APP_PORT, timeout=20)
-        events.request('GET', '/api/v1/events')
+        events.request('GET', '/api/v1/events', headers={'Cookie': 'paddrive-session=' + TEST_SESSION})
         event_response = events.getresponse()
         assert event_response.status == 200
         proc.send_signal(signal.SIGINT); proc.wait(timeout=15)
         event_response.read()
         events.close()
         check('graceful shutdown closes live SSE clients', proc.returncode == 0)
-        proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=log); wait_ready(proc)
+        proc = subprocess.Popen(command, env=env, stdout=log, stderr=log); wait_ready(proc)
         check('committed offset survives restart', request('GET', f'/api/v1/uploads/{u["id"]}')[0]['offset'] == 65536)
         request('PATCH', f'/api/v1/uploads/{u["id"]}', data[65536:], {'Upload-Offset': '65536'})
         done = request('POST', f'/api/v1/uploads/{u["id"]}/complete', {})[0]
         check('upload confirmed only after finalization', done['status'] == 'complete')
+        check('upload author persisted', get_info('/Équipe/data.bin')['audit']['created_by'] == 'alice')
         downloaded, headers = request('GET', '/api/v1/download?path=' + urllib.parse.quote('/Équipe/data.bin'))
         check('download byte equality', hashlib.sha256(downloaded).digest() == hashlib.sha256(data).digest())
-        partial, headers = request('GET', '/api/v1/download?path=' + urllib.parse.quote('/Équipe/data.bin'), headers={'Range': 'bytes=17-1024'}, expected=206)
+        partial, headers = request('GET', '/api/v1/download?path=' + urllib.parse.quote('/Équipe/data.bin'), headers={'Cookie': 'paddrive-session=' + TEST_SESSION, 'Range': 'bytes=17-1024'}, expected=206)
         check('HTTP range exact bytes', partial == data[17:1025] and headers['content-range'] == f'bytes 17-1024/{len(data)}')
-        request('GET', '/api/v1/download?path=' + urllib.parse.quote('/Équipe/data.bin'), headers={'Range': f'bytes={len(data)}-'}, expected=416)
+        request('GET', '/api/v1/download?path=' + urllib.parse.quote('/Équipe/data.bin'), headers={'Cookie': 'paddrive-session=' + TEST_SESSION, 'Range': f'bytes={len(data)}-'}, expected=416)
         check('unsatisfiable range rejected', True)
         upload('/Équipe/notes.txt', b'initial')
         text = request('GET', '/api/v1/text?path=' + urllib.parse.quote('/Équipe/notes.txt'))[0]
         saved = request('PUT', '/api/v1/text', text | {'content': 'updated'})[0]
         request('PUT', '/api/v1/text', text | {'content': 'overwrite'}, expected=409)
         check('editor saves and detects stale content hash', saved['content'] == 'updated')
+        check('text editor records modifier', get_info('/Équipe/notes.txt')['audit']['updated_by'] == 'alice')
         item = get_info('/Équipe/notes.txt')
         move = {'source': item['path'], 'destination': '/Équipe/renamed.txt', 'version': item['version']}
         def race():
@@ -166,6 +180,7 @@ def main():
             results = list(executor.map(lambda _: race(), range(2)))
         check('concurrent rename has one winner', results.count('conflict') == 1)
         info = get_info('/Équipe/renamed.txt')
+        check('rename preserves creation', info['audit']['created_at'] == item['audit']['created_at'])
         request('POST', '/api/v1/files/copy', {'source': info['path'], 'destination': '/Équipe/copy.txt', 'version': info['version']}, expected=201)
         check('SFTP copy preserves bytes', request('GET', '/api/v1/download?path=' + urllib.parse.quote('/Équipe/copy.txt'))[0] == b'updated')
         trash = request('POST', '/api/v1/files/trash', {'path': info['path'], 'version': info['version']})[0]
@@ -173,6 +188,7 @@ def main():
         request('POST', f'/api/v1/trash/{trash["id"]}/restore', {'destination': '/Équipe/copy.txt'}, expected=409)
         request('POST', f'/api/v1/trash/{trash["id"]}/restore', {'destination': info['path']}, expected=204)
         check('trash and restore refuse collisions', get_info(info['path'])['size'] == 7)
+        check('restore preserves creation and records modifier', get_info(info['path'])['audit']['created_at'] == info['audit']['created_at'] and get_info(info['path'])['audit']['updated_by'] == 'alice')
         trash = request('POST', '/api/v1/files/trash', {'path': info['path'], 'version': get_info(info['path'])['version']})[0]
         request('DELETE', f'/api/v1/trash/{trash["id"]}', expected=204)
         check('permanent deletion', request('GET', '/api/v1/trash')[0] == [])
@@ -192,7 +208,7 @@ def main():
             for job in jobs: job.result()
         check('five simultaneous clients with mixed operations', True)
         connection = http.client.HTTPConnection('127.0.0.1', APP_PORT, timeout=30)
-        connection.request('GET', '/api/v1/download?path=/parallel-0.bin')
+        connection.request('GET', '/api/v1/download?path=/parallel-0.bin', headers={'Cookie': 'paddrive-session=' + TEST_SESSION})
         response = connection.getresponse()
         assert response.status == 200
         response.read(4096)
@@ -217,7 +233,7 @@ def main():
                     print(f'LARGE upload {(offset + len(block)) // 1024**2} / 2048 MiB', flush=True)
             request('POST', f'/api/v1/uploads/{u["id"]}/complete', {})
             connection = http.client.HTTPConnection('127.0.0.1', APP_PORT, timeout=60)
-            connection.request('GET', '/api/v1/download?path=/large-2GiB.bin')
+            connection.request('GET', '/api/v1/download?path=/large-2GiB.bin', headers={'Cookie': 'paddrive-session=' + TEST_SESSION})
             response = connection.getresponse()
             assert response.status == 200
             observed_hash = hashlib.sha256()
@@ -238,6 +254,9 @@ def main():
         (REPO / 'test-results/integration.json').write_text(json.dumps(report, indent=2))
         print(f'ALL {len(passed)} CHECKS PASSED', flush=True)
         if '--serve' in sys.argv:
+            browser_state = REPO / 'test-results/browser-state.json'
+            browser_state.write_text(json.dumps({'cookies':[{'name':'paddrive-session','value':TEST_SESSION,'domain':'127.0.0.1','path':'/','httpOnly':True,'secure':False,'sameSite':'Lax'}],'origins':[]}))
+            browser_state.chmod(0o600)
             print(f'QA READY {BASE}', flush=True)
             while True: time.sleep(1)
     finally:

@@ -2,7 +2,7 @@
 
 **Cible : Debian, OpenSSH/SFTP local, Nginx et systemd.** Le nom affiché est Pad-Drive ; les binaires, comptes, chemins et service conservent le nom technique `glassftp`.
 
-**État : qualification sur le serveur de production encore nécessaire.** Ce guide résume l’installation ; la [procédure Debian détaillée](docs/DEPLOYMENT.md) couvre les comptes, le confinement SFTP et le réseau.
+Ce guide résume l’installation. La [procédure Debian détaillée](docs/DEPLOYMENT.md) couvre les comptes, le confinement SFTP et le réseau.
 
 ## 1. Préparer
 
@@ -25,11 +25,12 @@ cargo build --locked --release -p glassftp-server
 ## 2. Configurer
 
 Adapter [.env.example](.env.example) dans **`/etc/glassftp/glassftp.env`** :
-ù
+
 | Variables | Valeurs attendues |
 | --- | --- |
 | `APP_HOST`, `APP_PORT` | `127.0.0.1`, `8080`. |
 | `APP_BASE_URL` | Origine HTTPS exacte, par exemple `https://drive.equipe.lan`, sans sous-chemin. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Identifiants de la GitHub App. Déclarer le callback à l’adresse `APP_BASE_URL` suivie de `/api/auth/callback`. |
 | `ASSET_DIRECTORY` | `/opt/glassftp/dist`. |
 | `DATABASE_PATH` | `/var/lib/glassftp/metadata.sqlite`. |
 | `SFTP_HOST`, `SFTP_PORT`, `SFTP_USERNAME` | `127.0.0.1`, `22`, `glassftp-sftp` pour le profil fourni. |
@@ -50,7 +51,7 @@ sudo journalctl -u glassftp -n 50 --no-pager
 
 Adapter puis installer [le modèle Nginx](deploy/nginx/glassftp.conf) : nom DNS correspondant à `APP_BASE_URL`, certificat reconnu, chemins TLS et sous-réseau de l’équipe. Conserver le proxy vers `127.0.0.1:8080` et le buffering désactivé pour les transferts et événements SSE. Valider avec `sudo nginx -t`, puis recharger Nginx.
 
-L’accès est réservé au LAN/VPN autorisé via HTTPS. **Aucun compte utilisateur n’est présent : toute personne ayant accès à l’interface dispose du stockage partagé.**
+L’accès est réservé au LAN/VPN autorisé via HTTPS. L’accès aux fichiers exige également une connexion GitHub et une autorisation sur le dépôt de l’équipe.
 
 ## 4. Vérifier
 
@@ -107,3 +108,61 @@ En cas d’échec, arrêter le service et réinstaller le binaire `bin/glassftp-
 ## 6. Sauvegarder les données
 
 **Sauvegarde :** fichiers SFTP, y compris `.glassftp/`, métadonnées SQLite, configuration et secrets. Pour une copie cohérente, arrêter le service et les écritures SFTP externes ; ne pas copier seulement le fichier SQLite actif en ignorant son WAL. Détails : [sauvegarde et restauration](docs/DEPLOYMENT.md#sauvegarder-restaurer-et-mettre-à-jour).
+
+## Livraisons versionnées avec Pad-Suite
+
+Pour une installation déjà préparée et prise en charge par le script central, lancer depuis le dépôt voisin `Pad-Suite` :
+
+```sh
+./redeploy.sh --release-plan releases/ma-livraison.json --dry-run drive
+./redeploy.sh --release-plan releases/ma-livraison.json drive
+```
+
+Préparer l'entrée `drive` du plan selon le [guide des versions de Pad-Suite](../Pad-Suite/VERSIONING.md) : `major` pour une rupture, `minor` pour une fonctionnalité compatible, `patch` pour une correction ou maintenance. Python 3.9+ est requis sur le poste et le serveur, Git sur le poste. Le script calcule la version de livraison sous verrou, conserve les notes, la référence Git et les sources reçues, puis valide la livraison après la sonde de santé. Cette version est distincte des versions de paquets ; leurs manifestes ne sont pas réécrits.
+
+Sauvegarder séparément `/var/www/.pad-suite-releases/`. Ne pas remettre ce registre à une ancienne version lors d'une restauration ; un numéro réservé après une tentative échouée reste consommé. La copie `.pad-suite-release.json` dans le dossier du domaine décrit le dernier succès. Les commandes manuelles de ce guide restent utiles pour la première installation et la reprise ; les livraisons habituelles passent par le script central.
+
+## Mise à jour : connexion GitHub obligatoire
+
+Compléter `/etc/glassftp/glassftp.env` existant avec `GITHUB_CLIENT_ID` (commence par `Iv`) et `GITHUB_CLIENT_SECRET`, en conservant ses permissions `0640 root:glassftp`. `APP_BASE_URL` doit être l’origine HTTPS publique. Installer la GitHub App sur le dépôt privé `PaddockOne/Paddock-one` avec lecture des métadonnées ; déclarer le callback exact `https://drive.team-dev.local/api/auth/callback` (adapter au domaine).
+
+**À faire une fois avant redéploiement :** l’ancien service bloque les connexions sortantes. Créer un drop-in avec `sudo systemctl edit glassftp` (adapter le nom du service) :
+
+```ini
+[Service]
+IPAddressDeny=
+IPAddressAllow=
+```
+
+Puis `sudo systemctl daemon-reload`. Le pare-feu sortant doit autoriser DNS et HTTPS vers `github.com` et `api.github.com`, en plus du SFTP réel. L’écoute HTTP reste en boucle locale et les restrictions d’accès Nginx/LAN restent applicables. Le service fourni dans ce dépôt tient compte de ce besoin. Le script central refuse la livraison si `IPAddressDeny` reste défini ou si les paramètres GitHub sont absents ; `DRIVE_ENV_FILE` dans Pad-Suite doit correspondre à l’`EnvironmentFile` réel.
+
+Le build existant (`bash scripts/build-web.sh`, puis `cargo build --locked --release -p glassftp-server`) embarque la navigation et la connexion. Pas de nouvelle migration manuelle : les informations d’auteur utilisent la base SQLite existante. Sauvegarder `DATABASE_PATH` avec ses fichiers WAL en arrêtant le service (ou avec une sauvegarde SQLite cohérente), les fichiers SFTP et la configuration. Les sessions restent en mémoire, huit heures maximum ; tout redémarrage demande une nouvelle connexion.
+
+Après redémarrage, la sonde `/health` avec le bon `Host` reste publique. Vérifier également connexion GitHub, import, édition texte, déplacement, corbeille/restauration, auteurs dans le panneau Détails et déconnexion. Une ancienne version rétablit l’accès anonyme : conserver le réseau restreint pendant un retour arrière. Ne pas supprimer la base de métadonnées lors d’une restauration des binaires.
+
+Validation locale du 7 décembre 2026 pour cette évolution : cargo check --workspace, tests Rust (8 réussis ; fixture serveur ignorée hors intégration), 9 tests de transferts JavaScript, build WebAssembly et 33 contrôles HTTP → Rust → SSH/SFTP réussis. Recette Chrome de la navigation et du panneau Détails à 1440/390 px. Session GitHub injectée uniquement dans le binaire de tests ; aucune autorisation GitHub réelle ni compilation Linux de production effectuée.
+
+### Validation du menu et du décor de décembre — 8 décembre 2026
+
+Compilation Rust/WebAssembly release et génération des assets avec bash scripts/build-web.sh réussies ; wasm-bindgen-cli 0.2.130 installé temporairement depuis le cache local. Aucun test SFTP ni build Linux de production relancé.
+
+Recette Chrome commune avec API simulées : navigation bureau/mobile (1440, 780 et
+390 px), clair/sombre et persistance, clavier, sélecteur inter-applications,
+activation en décembre et retrait en janvier. Les captures ont été inspectées ;
+le mode réduit Todo est également couvert. Le lien public PadDrive utilise
+`https://file-viewer.team-dev.local`. Aucune nouvelle configuration ni migration.
+Cette validation locale ne remplace pas une recette OAuth/API/stockage sur le serveur.
+Plan central : `releases/2026-12-08-menus-noel.json`, niveau `minor`. Aucun déploiement
+exécuté dans cette intervention.
+
+### Thème Noël renforcé et neige — 8 décembre 2026
+
+Compilation Rust/WebAssembly release et génération des assets réussies via bash scripts/build-web.sh avec wasm-bindgen-cli 0.2.130. Aucun build Linux ni contrôle SFTP relancé.
+
+Recette Chrome locale avec API simulées sur les quatre apps : bureau/mobile,
+clair/sombre, menus, neige en mouvement, pause persistante, respect des mouvements
+réduits et disparition hors décembre. Captures inspectées. Trois tests centraux de
+navigation réussis. Pas de nouvelle configuration serveur, migration ou dépendance ;
+les ressources décoratives sont embarquées dans les fichiers de navigation existants.
+Aucun contrôle OAuth/PostgreSQL/SFTP de production effectué. Plan central
+`releases/2026-12-08-noel-neige.json`, niveau `minor` ; aucun déploiement lancé.

@@ -73,7 +73,19 @@ pub enum FileKind {
     File,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Audit {
+    pub created_by: Option<String>,
+    pub created_by_id: Option<String>,
+    pub created_at: Option<u64>,
+    pub updated_by: Option<String>,
+    pub updated_by_id: Option<String>,
+    pub updated_at: u64,
+    pub version: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
+    #[serde(default)]
+    pub audit: Option<Audit>,
     pub path: VPath,
     pub name: String,
     pub kind: FileKind,

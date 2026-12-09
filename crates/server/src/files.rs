@@ -4,7 +4,7 @@ use crate::{
     now,
 };
 use axum::{
-    Json,
+    Extension, Json,
     body::Body,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -58,9 +58,13 @@ pub async fn list(State(a): State<App>, Query(q): Query<Browse>) -> Result<Json<
         entries.retain(|e| e.name.to_lowercase().contains(&needle));
     }
     let total = entries.len();
+    let mut entries: Vec<Entry> = entries.into_iter().skip(q.offset).take(q.limit).collect();
+    for entry in &mut entries {
+        crate::audit::enrich(&a, entry).await?;
+    }
     Ok(Json(Listing {
         path: q.path,
-        entries: entries.into_iter().skip(q.offset).take(q.limit).collect(),
+        entries,
         total,
         offset: q.offset,
         limit: q.limit,
@@ -68,11 +72,16 @@ pub async fn list(State(a): State<App>, Query(q): Query<Browse>) -> Result<Json<
 }
 pub async fn info(State(a): State<App>, Query(q): Query<PathRequest>) -> Result<Json<Entry>> {
     let c = a.pool.get().await?;
-    let e = c.info(&q.path).await?;
+    let mut e = c.info(&q.path).await?;
+    crate::audit::enrich(&a, &mut e).await?;
     c.recycle();
     Ok(Json(e))
 }
-pub async fn mkdir(State(a): State<App>, Json(q): Json<PathRequest>) -> Result<StatusCode> {
+pub async fn mkdir(
+    State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
+    Json(q): Json<PathRequest>,
+) -> Result<StatusCode> {
     if q.path.is_root() {
         return Err(Error::bad("Racine protégée"));
     }
@@ -89,6 +98,7 @@ pub async fn mkdir(State(a): State<App>, Json(q): Json<PathRequest>) -> Result<S
             },
         )
         .await?;
+    crate::audit::record(&a, &c.info(&q.path).await?, &actor, true).await?;
     a.changed(q.path.parent().as_str());
     c.recycle();
     Ok(StatusCode::CREATED)
@@ -109,7 +119,11 @@ fn version(e: &Entry, expected: &str) -> Result<()> {
         Ok(())
     }
 }
-pub async fn move_file(State(a): State<App>, Json(q): Json<MoveRequest>) -> Result<StatusCode> {
+pub async fn move_file(
+    State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
+    Json(q): Json<MoveRequest>,
+) -> Result<StatusCode> {
     nonroot(&q.source)?;
     nonroot(&q.destination)?;
     if q.destination
@@ -127,12 +141,20 @@ pub async fn move_file(State(a): State<App>, Json(q): Json<MoveRequest>) -> Resu
     let to = c.resolve(&q.destination, true).await?;
     c.absent(&to).await?;
     c.raw.rename(from, to).await?;
+    a.store
+        .audit_tree(q.source.as_str(), Some(q.destination.as_str()), &actor)
+        .await?;
+    crate::audit::record(&a, &c.info(&q.destination).await?, &actor, false).await?;
     a.changed(q.source.parent().as_str());
     a.changed(q.destination.parent().as_str());
     c.recycle();
     Ok(StatusCode::NO_CONTENT)
 }
-pub async fn copy(State(a): State<App>, Json(q): Json<MoveRequest>) -> Result<StatusCode> {
+pub async fn copy(
+    State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
+    Json(q): Json<MoveRequest>,
+) -> Result<StatusCode> {
     nonroot(&q.source)?;
     nonroot(&q.destination)?;
     let _guard = a.mutation.lock().await;
@@ -204,15 +226,21 @@ pub async fn copy(State(a): State<App>, Json(q): Json<MoveRequest>) -> Result<St
         let _ = c.raw.remove(temp).await;
     }
     work?;
+    crate::audit::record(&a, &c.info(&q.destination).await?, &actor, true).await?;
     a.changed(q.destination.parent().as_str());
     c.recycle();
     Ok(StatusCode::CREATED)
 }
-pub async fn trash(State(a): State<App>, Json(q): Json<VersionRequest>) -> Result<Json<TrashItem>> {
+pub async fn trash(
+    State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
+    Json(q): Json<VersionRequest>,
+) -> Result<Json<TrashItem>> {
     nonroot(&q.path)?;
     let _guard = a.mutation.lock().await;
     let c = a.pool.get().await?;
-    let e = c.info(&q.path).await?;
+    let mut e = c.info(&q.path).await?;
+    crate::audit::enrich(&a, &mut e).await?;
     version(&e, &q.version)?;
     let uuid = Uuid::new_v4();
     let mut item = TrashItem {
@@ -226,6 +254,9 @@ pub async fn trash(State(a): State<App>, Json(q): Json<VersionRequest>) -> Resul
     c.raw
         .rename(c.resolve(&q.path, false).await?, c.internal("trash", uuid))
         .await?;
+    a.store
+        .audit_tree(q.path.as_str(), Some(&format!("trash/{}", item.id)), &actor)
+        .await?;
     item.status = "ready".into();
     a.store.put("trash", &item.id, &item).await?;
     a.changed(q.path.parent().as_str());
@@ -237,6 +268,7 @@ pub async fn trash_list(State(a): State<App>) -> Result<Json<Vec<TrashItem>>> {
 }
 pub async fn restore(
     State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
     Path(raw): Path<String>,
     Json(q): Json<RestoreRequest>,
 ) -> Result<StatusCode> {
@@ -248,12 +280,24 @@ pub async fn restore(
     let to = c.resolve(&q.destination, true).await?;
     c.absent(&to).await?;
     c.raw.rename(c.internal("trash", uuid), to).await?;
+    a.store
+        .audit_tree(
+            &format!("trash/{raw}"),
+            Some(q.destination.as_str()),
+            &actor,
+        )
+        .await?;
+    crate::audit::record(&a, &c.info(&q.destination).await?, &actor, false).await?;
     a.store.delete("trash", &raw).await?;
     a.changed(q.destination.parent().as_str());
     c.recycle();
     Ok(StatusCode::NO_CONTENT)
 }
-pub async fn purge(State(a): State<App>, Path(raw): Path<String>) -> Result<StatusCode> {
+pub async fn purge(
+    State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
+    Path(raw): Path<String>,
+) -> Result<StatusCode> {
     let uuid = crate::uploads::id(&raw)?;
     let _guard = a.mutation.lock().await;
     let _: TrashItem = a.store.get("trash", &raw).await?;
@@ -304,6 +348,9 @@ pub async fn purge(State(a): State<App>, Path(raw): Path<String>) -> Result<Stat
             c.raw.remove(p).await?;
         }
     }
+    a.store
+        .audit_tree(&format!("trash/{raw}"), None, &actor)
+        .await?;
     a.store.delete("trash", &raw).await?;
     a.changed("/trash");
     c.recycle();
@@ -319,7 +366,11 @@ pub async fn text(State(a): State<App>, Query(q): Query<PathRequest>) -> Result<
         version,
     }))
 }
-pub async fn save_text(State(a): State<App>, Json(q): Json<SaveText>) -> Result<Json<TextFile>> {
+pub async fn save_text(
+    State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
+    Json(q): Json<SaveText>,
+) -> Result<Json<TextFile>> {
     if q.content.len() > glassftp_sftp::TEXT_LIMIT || q.content.contains('\0') {
         return Err(Error::bad("Texte UTF-8 limité à 1 Mio"));
     }
@@ -359,6 +410,7 @@ pub async fn save_text(State(a): State<App>, Json(q): Json<SaveText>) -> Result<
     work?;
     use sha2::{Digest, Sha256};
     let hash = format!("{:x}", Sha256::digest(q.content.as_bytes()));
+    crate::audit::record(&a, &c.info(&q.path).await?, &actor, false).await?;
     a.changed(q.path.parent().as_str());
     c.recycle();
     Ok(Json(TextFile {
@@ -533,6 +585,7 @@ pub async fn events(
                 .event("change")
                 .data(result.unwrap_or_else(|_| "{\"path\":\"*\"}".into())))
         })
-        .take_until(a.shutdown.clone().cancelled_owned());
+        .take_until(a.shutdown.clone().cancelled_owned())
+        .take_until(tokio::time::sleep(std::time::Duration::from_secs(60)));
     Sse::new(stream).keep_alive(KeepAlive::default())
 }

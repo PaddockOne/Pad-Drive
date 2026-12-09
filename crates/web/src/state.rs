@@ -68,7 +68,7 @@ impl State {
                 web_sys::window()
                     .and_then(|w| w.inner_width().ok())
                     .and_then(|width| width.as_f64())
-                    .is_none_or(|width| width > 750.0),
+                    .is_none_or(|width| width > 800.0),
             ),
             search: RwSignal::new(String::new()),
             sort: RwSignal::new("name".into()),
@@ -95,7 +95,17 @@ impl State {
     pub fn reload(self) {
         self.refresh.update(|n| *n += 1);
     }
+    pub fn close_mobile_nav(self) {
+        if web_sys::window()
+            .and_then(|w| w.inner_width().ok())
+            .and_then(|v| v.as_f64())
+            .is_some_and(|w| w <= 800.0)
+        {
+            self.sidebar.set(false);
+        }
+    }
     pub fn navigate(self, p: VPath) {
+        self.close_mobile_nav();
         self.mode.set("files".into());
         self.search.set(String::new());
         self.page.set(0);

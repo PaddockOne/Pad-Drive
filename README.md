@@ -70,3 +70,39 @@ L’interface reprend le design classique de **pad-stockage** (`src/admin/plein-
 Les valeurs communes sont dans [`assets/pad-theme.css`](assets/pad-theme.css). Garder cette base identique dans Pad-Drive, Pad-Ticket et PadTodo ; les styles propres à chaque outil restent dans sa feuille principale. Les polices et leurs licences sont embarquées dans [`assets/fonts/`](assets/fonts/), sans requête vers un service de polices externe.
 
 Le logo de **Pad-Drive** représente un disque dur avec plateau et bras de lecture. Sa source est [`assets/logo.svg`](assets/logo.svg) ; le favicon [`assets/favicon.svg`](assets/favicon.svg) reprend exactement le même dessin. Le symbole doit rester distinct de ceux des autres applications, y compris en monochrome et en navigation compacte.
+
+## Navigation Pad Suite
+
+Le menu « Applications » donne accès à PadHub, PadTodo, PadDrive et PadTicket avec leurs logos locaux. Les jeux gardent leur navigation propre. Le fil d’Ariane commence par l’application, permet de revenir aux parents et marque la page courante. Sur mobile, la navigation s’ouvre en panneau.
+
+Les fichiers `pad-navigation.js`, `pad-navigation.css`, `pad-switcher.css`, `pad-suite-links.json` et `suite-logos/` sont embarqués dans chaque application, sans appel au serveur PadHub. Leur référence est `Pad-Suite/assets/navigation/`. Modifier les adresses publiques et `localUrl` dans `assets/pad-suite-links.json`, puis recompiler si nécessaire ; ne pas modifier seulement les fichiers générés. Les valeurs livrées ciblent `*.team-dev.local` et les ports locaux 4100, 4000, 8080 et 2001.
+
+## Connexion GitHub et traçabilité
+
+L’accès aux données exige une connexion via une **GitHub App**, comme PadTicket. La GitHub App doit être installée sur le dépôt privé **PaddockOne/Paddock-one**, avec la permission de lecture des métadonnées du dépôt. L’utilisateur doit lui-même avoir accès à ce dépôt. Aucun scope OAuth global `repo` n’est demandé. Les quatre applications restent autonomes : pas de cookie partagé, pas de serveur SSO imposé.
+
+Le serveur utilise le flux d’autorisation avec `state` à usage unique et PKCE S256. Les cookies propres à chaque application sont HttpOnly, SameSite=Lax, Secure en HTTPS. Les jetons GitHub et sessions restent uniquement en mémoire, huit heures au maximum (ou jusqu’à l’expiration du jeton). Un redémarrage déconnecte les utilisateurs ; utiliser **une seule instance du serveur**. La permission est revérifiée au plus tard après 60 secondes à la requête suivante. Les flux SSE sont renouvelés chaque minute ; un téléchargement déjà commencé peut se terminer après une révocation. Les sondes de santé restent publiques.
+
+Les auteurs et leurs identifiants GitHub sont déterminés par le serveur. Les espaces restent partagés entre les collaborateurs autorisés. Les données antérieures sans auteur restent affichées comme « Auteur inconnu » ; aucun auteur historique n’est inventé.
+
+Référence : [flux d’autorisation GitHub App et PKCE](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app).
+
+L’inspecteur des fichiers et dossiers affiche la création et la dernière modification attribuables à PadDrive. Les métadonnées sont enregistrées dans la base SQLite existante (`DATABASE_PATH`), distincte des fichiers SFTP. Elles suivent renommages, déplacements de dossiers, corbeille et restauration ; une copie ou un import reçoit une nouvelle création. Une modification extérieure détectée par la révision SFTP masque l’attribution : le serveur SFTP n’expose pas l’identité GitHub de ses utilisateurs. La révision repose sur taille, date et permissions ; deux modifications extérieures indistinguables dans cette révision ne peuvent pas être détectées. Une panne entre écriture SFTP et journal SQLite peut laisser l’attribution indisponible : les deux stockages ne forment pas une transaction distribuée.
+
+`tests/integration.py` compile et lance exclusivement le binaire de tests Rust avec une session en mémoire initialisée sous `#[cfg(test)]`. Le binaire de production ne possède aucun contournement d’authentification. La fixture SSH/SFTP et les données restent temporaires ; elle ne valide pas une autorisation réelle sur GitHub.
+
+### Navigation commune et touches de Noël
+
+Le menu latéral reprend les dimensions, le bloc Paddock-One, les états actifs et
+le pied de navigation communs à PadHub, PadTodo, PadDrive et PadTicket. Le sélecteur
+ouvre PadDrive sur `https://file-viewer.team-dev.local` (port 8080 en développement
+local). Les fichiers `pad-navigation.*`, `pad-switcher.css`, `pad-suite-links.json`
+et les logos sont embarqués dans cette application, sans dépendance au serveur du hub.
+
+En décembre, les thèmes clair et sombre prennent les couleurs de Noël : crème et
+vert sapin, guirlandes rouges/dorées, bandeau avec sapins et cadeaux, flocons qui
+tombent. La neige laisse passer les clics ; le bouton du bandeau permet de la mettre
+en pause et conserve ce choix localement. Elle est désactivée automatiquement avec
+la préférence système de mouvements réduits. Décorations et neige disparaissent
+hors décembre. Les préférences d’apparence restent conservées ; les jeux ne sont
+pas modifiés. La navigation mobile utilise un tiroir à partir de 800 px et moins.

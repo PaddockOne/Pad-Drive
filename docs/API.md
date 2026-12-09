@@ -2,7 +2,7 @@
 
 Les chemins sont virtuels (`/`, `/Documents/note.txt`), décodés une seule fois par l’extracteur HTTP. Aucun préfixe du filesystem Debian n’est exposé. Les composants `..`, `.`, vides, les caractères de contrôle, antislashs et noms commençant par `.glassftp` sont interdits. Les liens symboliques et fichiers spéciaux sont refusés.
 
-Les écritures exigent `Origin` égal à `APP_BASE_URL` et `X-GlassFTP: 1`. Ce n’est pas une authentification ; les restrictions réseau sont obligatoires. Aucun CORS ouvert. Les corps JSON sont limités à 8 Mio et les textes éditables à 1 Mio.
+Les routes `/api/v1/` exigent une session GitHub PadDrive. Les écritures exigent aussi `Origin` égal à `APP_BASE_URL` et `X-GlassFTP: 1`. Garder les restrictions réseau de l’installation. Les corps JSON sont limités à 8 Mio et les textes éditables à 1 Mio.
 
 | Méthode et chemin | Entrée | Résultat |
 | --- | --- | --- |

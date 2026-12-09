@@ -5,7 +5,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-pub async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
+pub async fn guard(State(app): State<App>, mut req: Request, next: Next) -> Response {
     let h = req.headers();
     let host = h.get(header::HOST).and_then(|v| v.to_str().ok());
     if host != Some(app.config.authority.as_str()) {
@@ -18,11 +18,15 @@ pub async fn guard(State(app): State<App>, req: Request, next: Next) -> Response
     }
     let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let write = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    if origin.is_some_and(|s| s != app.config.origin)
-        || h.get("sec-fetch-site").is_some_and(|s| s == "cross-site")
-        || (write
-            && (origin != Some(app.config.origin.as_str())
-                || h.get("x-glassftp").and_then(|v| v.to_str().ok()) != Some("1")))
+    let navigation = !write
+        && h.get("sec-fetch-mode").is_some_and(|s| s == "navigate")
+        && (req.uri().path() == "/api/auth/callback" || !req.uri().path().starts_with("/api/"));
+    if !navigation
+        && (origin.is_some_and(|s| s != app.config.origin)
+            || h.get("sec-fetch-site").is_some_and(|s| s == "cross-site")
+            || (write
+                && (origin != Some(app.config.origin.as_str())
+                    || h.get("x-glassftp").and_then(|v| v.to_str().ok()) != Some("1"))))
     {
         return Error(
             StatusCode::FORBIDDEN,
@@ -30,6 +34,14 @@ pub async fn guard(State(app): State<App>, req: Request, next: Next) -> Response
             "Origine de la requête non autorisée".into(),
         )
         .into_response();
+    }
+    if req.uri().path().starts_with("/api/v1/") {
+        match app.auth.require(req.headers()).await {
+            Ok(actor) => {
+                req.extensions_mut().insert(actor);
+            }
+            Err(error) => return error.into_response(),
+        }
     }
     let mut response = next.run(req).await;
     let h = response.headers_mut();

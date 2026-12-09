@@ -4,7 +4,7 @@ use crate::{
     now,
 };
 use axum::{
-    Json,
+    Extension, Json,
     body::Body,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -148,7 +148,11 @@ pub async fn chunk(
     c.recycle();
     Ok(Json(u))
 }
-pub async fn complete(State(a): State<App>, Path(raw): Path<String>) -> Result<Json<Upload>> {
+pub async fn complete(
+    State(a): State<App>,
+    Extension(actor): Extension<crate::auth::Actor>,
+    Path(raw): Path<String>,
+) -> Result<Json<Upload>> {
     // Finish the journal even if the browser closes while the rename is in flight.
     tokio::spawn(async move {
         let uuid = id(&raw)?;
@@ -175,6 +179,7 @@ pub async fn complete(State(a): State<App>, Path(raw): Path<String>) -> Result<J
         a.store.put("uploads", &raw, &u).await?;
         // Standard SFTP v3 rename MUST NOT overwrite an existing destination.
         c.raw.rename(temp, dest).await?;
+        crate::audit::record(&a, &c.info(&u.path).await?, &actor, true).await?;
         u.status = "complete".into();
         a.store.put("uploads", &raw, &u).await?;
         a.changed(u.path.parent().as_str());

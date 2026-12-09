@@ -451,6 +451,7 @@ fn entry(path: VPath, a: FileAttributes) -> Result<Entry> {
     let size = a.size.unwrap_or(0);
     let modified = a.mtime.unwrap_or(0) as u64;
     Ok(Entry {
+        audit: None,
         name: path.name().into(),
         mime: mime_guess::from_path(path.name())
             .first_or_octet_stream()

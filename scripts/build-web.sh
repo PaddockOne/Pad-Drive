@@ -11,3 +11,7 @@ fi
 cp assets/index.html assets/boot.js assets/bridge.js assets/style.css assets/pad-theme.css assets/favicon.svg assets/logo.svg dist/
 mkdir -p dist/fonts
 cp assets/fonts/* dist/fonts/
+
+cp assets/pad-switcher.css assets/pad-navigation.js assets/pad-navigation.css assets/pad-suite-links.json dist/
+mkdir -p dist/suite-logos
+cp assets/suite-logos/* dist/suite-logos/

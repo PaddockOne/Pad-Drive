@@ -147,7 +147,7 @@ sudo systemctl status glassftp
 sudo journalctl -u glassftp -n 50 --no-pager
 ```
 
-Le service n’a accès en écriture qu’à son état SQLite, et aucun accès direct à `/srv/glassftp`. `IPAddressAllow=localhost` convient au SFTP installé sur cette machine. Un autre hôte SFTP nécessiterait de modifier explicitement le durcissement et la politique réseau.
+Le service n’a accès en écriture qu’à son état SQLite, et aucun accès direct à `/srv/glassftp`. Le service doit joindre son serveur SFTP et GitHub en HTTPS pour l’authentification ; l’ancienne restriction IPAddressDeny est à retirer selon la section de mise à jour ci-dessous.
 
 ## 6. HTTPS et Nginx
 
@@ -189,3 +189,21 @@ La corbeille n’est pas une sauvegarde. Sauvegarder ensemble les fichiers SFTP 
 Pour une mise à jour, suivre les [commandes de compilation et de remplacement du guide rapide](../DEPLOYMENT.md#5-mettre-à-jour-une-installation-existante). Elles s’exécutent depuis le dossier des sources de la nouvelle version, sur Debian : le binaire source est `target/release/glassftp-server`, sa destination est `/opt/glassftp/bin/glassftp-server`. Construire/tester avant d’arrêter le service, sauvegarder l’état, remplacer **ensemble** binaire et `dist`, puis redémarrer et vérifier `/health` via Nginx. Conserver la version précédente pour rollback. Le format SQLite V1 est une table de documents versionnée par le code ; aucune migration incompatible n’est fournie à ce stade.
 
 Après une panne pendant `committing`, arrêter les écritures et comparer le journal SQLite, le temporaire UUID et la destination. Ne jamais supprimer une destination sur la seule base de sa taille. Si le renommage a eu lieu, conserver le fichier final et réconcilier le journal après vérification du contenu ; si le temporaire existe encore, conserver les deux jusqu’à résolution. Les orphelins issus de copie/édition interrompue peuvent nécessiter un nettoyage administrateur dans `.glassftp/uploads`. Ne pas supprimer automatiquement tout le répertoire.
+
+## Mise à jour : connexion GitHub obligatoire
+
+Compléter `/etc/glassftp/glassftp.env` existant avec `GITHUB_CLIENT_ID` (commence par `Iv`) et `GITHUB_CLIENT_SECRET`, en conservant ses permissions `0640 root:glassftp`. `APP_BASE_URL` doit être l’origine HTTPS publique. Installer la GitHub App sur le dépôt privé `PaddockOne/Paddock-one` avec lecture des métadonnées ; déclarer le callback exact `https://drive.team-dev.local/api/auth/callback` (adapter au domaine).
+
+**À faire une fois avant redéploiement :** l’ancien service bloque les connexions sortantes. Créer un drop-in avec `sudo systemctl edit glassftp` (adapter le nom du service) :
+
+```ini
+[Service]
+IPAddressDeny=
+IPAddressAllow=
+```
+
+Puis `sudo systemctl daemon-reload`. Le pare-feu sortant doit autoriser DNS et HTTPS vers `github.com` et `api.github.com`, en plus du SFTP réel. L’écoute HTTP reste en boucle locale et les restrictions d’accès Nginx/LAN restent applicables. Le service fourni dans ce dépôt tient compte de ce besoin. Le script central refuse la livraison si `IPAddressDeny` reste défini ou si les paramètres GitHub sont absents ; `DRIVE_ENV_FILE` dans Pad-Suite doit correspondre à l’`EnvironmentFile` réel.
+
+Le build existant (`bash scripts/build-web.sh`, puis `cargo build --locked --release -p glassftp-server`) embarque la navigation et la connexion. Pas de nouvelle migration manuelle : les informations d’auteur utilisent la base SQLite existante. Sauvegarder `DATABASE_PATH` avec ses fichiers WAL en arrêtant le service (ou avec une sauvegarde SQLite cohérente), les fichiers SFTP et la configuration. Les sessions restent en mémoire, huit heures maximum ; tout redémarrage demande une nouvelle connexion.
+
+Après redémarrage, la sonde `/health` avec le bon `Host` reste publique. Vérifier également connexion GitHub, import, édition texte, déplacement, corbeille/restauration, auteurs dans le panneau Détails et déconnexion. Une ancienne version rétablit l’accès anonyme : conserver le réseau restreint pendant un retour arrière. Ne pas supprimer la base de métadonnées lors d’une restauration des binaires.

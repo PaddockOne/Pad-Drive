@@ -36,9 +36,6 @@ AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 LimitNOFILE=4096
 TasksMax=128
-# This profile assumes SFTP is local. Adjust explicitly if that changes.
-IPAddressDeny=any
-IPAddressAllow=localhost
 
 [Install]
 WantedBy=multi-user.target

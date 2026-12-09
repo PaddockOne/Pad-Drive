@@ -116,6 +116,7 @@ fn App() -> impl IntoView {
                 return;
             }
             if e.key() == "Escape" {
+                s.close_mobile_nav();
                 s.menu.set(None);
                 s.dialog.set(None);
                 if s.preview.get_untracked().is_some() {
@@ -224,11 +225,13 @@ fn App() -> impl IntoView {
     view! {
         <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
         <div id="glassftp" class="app-shell" class:sidebar-hidden=move || !s.sidebar.get() data-path=move || s.path.get().as_str().to_owned()>
+            <Show when=move ||s.sidebar.get()><button class="drive-nav-scrim" aria-label="Fermer la navigation" on:click=move |_|s.sidebar.set(false)></button></Show>
             <views::Sidebar state=s />
             <main class="workspace">
                 <views::Toolbar state=s />
                 <div class="workspace-body">
                     <section class="explorer" id="dropzone" aria-label="Explorateur de fichiers">
+                        <pad-season-banner></pad-season-banner>
                         <div class="section-title"><div><div class="eyebrow">"VOTRE ESPACE PARTAGÉ"</div><h1>{move ||match s.mode.get().as_str(){"favorites"=>"Favoris".to_string(),"recent"=>"Récents".into(),"trash"=>"Corbeille".into(),_=>if s.path.get().is_root(){"Tous les fichiers".into()}else{s.path.get().name().to_owned()}}}</h1><p>{move ||if s.mode.get()=="trash"{"Les fichiers supprimés restent ici jusqu’à leur suppression définitive.".into()}else{format!("{} éléments · Un même espace pour toute l’équipe",s.total.get())}}</p></div>
                         <div class="view-toggle"><button title="Vue grille" class:active=move ||s.grid.get() on:click=move |_|s.grid.set(true)><views::Icon name="grid"/></button><button title="Vue liste" class:active=move ||!s.grid.get() on:click=move |_|s.grid.set(false)><views::Icon name="list"/></button></div></div>
                         <Show when=move ||!s.error.get().is_empty()><div class="error-banner" role="alert"><span>{move ||s.error.get()}</span><button on:click=move |_|s.reload()>"Réessayer"</button><button title="Fermer l’erreur" on:click=move |_|s.error.set(String::new())>"×"</button></div></Show>
