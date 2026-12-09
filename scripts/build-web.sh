@@ -12,6 +12,6 @@ cp assets/index.html assets/boot.js assets/bridge.js assets/style.css assets/pad
 mkdir -p dist/fonts
 cp assets/fonts/* dist/fonts/
 
-cp assets/pad-switcher.css assets/pad-navigation.js assets/pad-navigation.css assets/pad-suite-links.json dist/
+cp assets/pad-switcher.css assets/pad-navigation.js assets/pad-navigation.css assets/pad-suite-links.json assets/lucide-license.txt dist/
 mkdir -p dist/suite-logos
 cp assets/suite-logos/* dist/suite-logos/

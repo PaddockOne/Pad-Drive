@@ -75,11 +75,13 @@ Les valeurs communes sont dans [`assets/pad-theme.css`](assets/pad-theme.css). G
 
 Le logo de **Pad-Drive** représente Bernard coiffé d’une baie de stockage. Le sélecteur d’applications donne accès à l’atelier PadBernard. Sa source est [`assets/logo.svg`](assets/logo.svg) ; le favicon [`assets/favicon.svg`](assets/favicon.svg) reprend exactement le même dessin. Le symbole doit rester distinct de ceux des autres applications, y compris en monochrome et en navigation compacte.
 
+Pour ajouter une icône fonctionnelle, utiliser le composant Leptos `Icon` avec les formes de `lucide-static` 1.89.0. Les formes sont intégrées à WebAssembly et la licence est copiée dans le dossier publié. Donner un libellé accessible à chaque bouton sans texte. [Catalogue Lucide](https://lucide.dev/icons/) · [Composant et formes SVG](crates/web/src/icons.rs) · [Licence](assets/lucide-license.txt)
+
 ## Navigation Pad Suite
 
 Le menu « Applications » donne accès à PadHub, PadTodo, PadDrive et PadTicket avec leurs logos locaux. Les jeux gardent leur navigation propre. Le fil d’Ariane commence par l’application, permet de revenir aux parents et marque la page courante. Sur mobile, la navigation s’ouvre en panneau.
 
-Les fichiers `pad-navigation.js`, `pad-navigation.css`, `pad-switcher.css`, `pad-suite-links.json` et `suite-logos/` sont embarqués dans chaque application, sans appel au serveur PadHub. Leur référence est `Pad-Suite/assets/navigation/`. Modifier les adresses publiques et `localUrl` dans `assets/pad-suite-links.json`, puis recompiler si nécessaire ; ne pas modifier seulement les fichiers générés. Les valeurs livrées ciblent `*.team-dev.local` et les ports locaux 4100, 4000, 8080 et 2001.
+Les fichiers `pad-navigation.js`, `pad-navigation.css`, `pad-switcher.css`, `pad-suite-links.json`, `lucide-license.txt` et `suite-logos/` sont embarqués dans chaque application, sans appel au serveur PadHub. Leur référence est `Pad-Suite/assets/navigation/`. Modifier les adresses publiques et `localUrl` dans `assets/pad-suite-links.json`, puis recompiler si nécessaire ; ne pas modifier seulement les fichiers générés. Les valeurs livrées ciblent `*.team-dev.local` et les ports locaux 4100, 4000, 8080 et 2001.
 
 ## Connexion GitHub et traçabilité
 

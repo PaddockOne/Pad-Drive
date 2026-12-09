@@ -595,8 +595,8 @@ h1 {
   border-color: #8ba8ff66;
   box-shadow: 0 0 0 1px #8ba8ff0a;
 }
-.file-card.selected:after {
-  content: "✓";
+.file-selection-mark {
+  display: none;
   position: absolute;
   top: 10px;
   left: 10px;
@@ -605,9 +605,14 @@ h1 {
   border-radius: 4px;
   background: #91adf5;
   color: #14203a;
-  font-size: 9px;
-  display: grid;
   place-items: center;
+}
+.file-card.selected .file-selection-mark {
+  display: grid;
+}
+.file-selection-mark svg {
+  width: 12px;
+  height: 12px;
 }
 .art-wrap {
   height: 118px;
@@ -760,7 +765,7 @@ h1 {
   right: 0;
   top: 3px;
 }
-.list .file-card.selected:after {
+.list .file-selection-mark {
   left: 2px;
   top: 18px;
 }
@@ -1045,8 +1050,11 @@ dd {
   opacity: 0.25;
 }
 .drop-symbol {
-  font-size: 50px;
   color: var(--accent);
+}
+.drop-symbol svg {
+  width: 48px;
+  height: 48px;
 }
 .drop-overlay p {
   color: var(--muted);
@@ -1204,8 +1212,12 @@ dd {
   gap: 25px;
   align-items: center;
 }
+.toast > span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
 .toast button {
-  font-size: 18px;
   color: var(--muted);
 }
 .transfer-panel {
@@ -1883,12 +1895,11 @@ h1 {
   border-color: var(--accent);
   box-shadow: none;
 }
-.file-card.selected:after {
+.file-selection-mark {
   background: var(--accent);
   color: var(--pad-on-accent);
   width: 18px;
   height: 18px;
-  font-size: 12px;
 }
 .file-card.drop-target {
   outline-color: var(--accent);

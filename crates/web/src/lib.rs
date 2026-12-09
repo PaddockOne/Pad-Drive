@@ -1,7 +1,9 @@
 mod api;
+mod icons;
 mod state;
 mod views;
 use glassftp_shared::*;
+use icons::{Glyph, Icon};
 use leptos::prelude::*;
 use state::State;
 use wasm_bindgen::{JsCast, prelude::*};
@@ -235,22 +237,22 @@ fn App() -> impl IntoView {
                     <section class="explorer" id="dropzone" aria-label="Explorateur de fichiers">
                         <pad-season-banner></pad-season-banner>
                         <div class="section-title"><div><div class="eyebrow">"VOTRE ESPACE PARTAGÉ"</div><h1>{move ||match s.mode.get().as_str(){"favorites"=>"Favoris".to_string(),"recent"=>"Récents".into(),"trash"=>"Corbeille".into(),_=>if s.path.get().is_root(){"Tous les fichiers".into()}else{s.path.get().name().to_owned()}}}</h1><p>{move ||if s.mode.get()=="trash"{"Les fichiers supprimés restent ici jusqu’à leur suppression définitive.".into()}else{format!("{} éléments · Un même espace pour toute l’équipe",s.total.get())}}</p></div>
-                        <div class="view-toggle"><button title="Vue grille" class:active=move ||s.grid.get() on:click=move |_|s.grid.set(true)><views::Icon name="grid"/></button><button title="Vue liste" class:active=move ||!s.grid.get() on:click=move |_|s.grid.set(false)><views::Icon name="list"/></button></div></div>
-                        <Show when=move ||!s.error.get().is_empty()><div class="error-banner" role="alert"><span>{move ||s.error.get()}</span><button on:click=move |_|s.reload()>"Réessayer"</button><button title="Fermer l’erreur" on:click=move |_|s.error.set(String::new())>"×"</button></div></Show>
+                        <div class="view-toggle"><button title="Vue grille" class:active=move ||s.grid.get() on:click=move |_|s.grid.set(true)><Icon name=Glyph::LayoutGrid/></button><button title="Vue liste" class:active=move ||!s.grid.get() on:click=move |_|s.grid.set(false)><Icon name=Glyph::List/></button></div></div>
+                        <Show when=move ||!s.error.get().is_empty()><div class="error-banner" role="alert"><span>{move ||s.error.get()}</span><button on:click=move |_|s.reload()>"Réessayer"</button><button title="Fermer l’erreur" on:click=move |_|s.error.set(String::new())><Icon name=Glyph::X/></button></div></Show>
                         <Show when=move ||s.loading.get()><div class="skeletons" aria-label="Chargement">{(0..8).map(|_|view!{<div class="skeleton"></div>}).collect_view()}</div></Show>
                         <Show when=move ||!s.loading.get()>
                             <Show when=move ||s.mode.get()=="trash" fallback=move ||view!{<views::Files state=s/>}><views::Trash state=s/></Show>
                         </Show>
-                        <div class="drop-overlay"><div class="drop-symbol">"↓"</div><h2>"Déposez vos fichiers ici"</h2><p>"Ils seront partagés avec toute l’équipe"</p></div>
-                        <div class="pagination"><span>{move ||format!("{} sélectionné(s)",s.selected.get().len())}</span><div><button disabled=move ||s.page.get()==0 on:click=move |_|s.page.update(|p|*p=p.saturating_sub(1))>"←"</button><span>{move ||format!("Page {}",s.page.get()+1)}</span><button disabled=move || { (s.page.get()+1)*200 >= s.total.get() } on:click=move |_|s.page.update(|p|*p+=1)>"→"</button></div></div>
+                        <div class="drop-overlay"><div class="drop-symbol"><Icon name=Glyph::ArrowDown/></div><h2>"Déposez vos fichiers ici"</h2><p>"Ils seront partagés avec toute l’équipe"</p></div>
+                        <div class="pagination"><span>{move ||format!("{} sélectionné(s)",s.selected.get().len())}</span><div><button aria-label="Page précédente" disabled=move ||s.page.get()==0 on:click=move |_|s.page.update(|p|*p=p.saturating_sub(1))><Icon name=Glyph::ArrowLeft/></button><span>{move ||format!("Page {}",s.page.get()+1)}</span><button aria-label="Page suivante" disabled=move || { (s.page.get()+1)*200 >= s.total.get() } on:click=move |_|s.page.update(|p|*p+=1)><Icon name=Glyph::ArrowRight/></button></div></div>
                     </section>
                     <Show when=move ||s.details.get()><views::Inspector state=s/></Show>
                 </div>
                 <footer class="statusbar"><span class="connection"><i></i><span id="connection-label">"Connexion…"</span></span><span>"Espace d’équipe · SFTP"</span><button on:click=move |_|s.details.update(|v|*v=!*v)>"Détails"</button></footer>
             </main>
         </div>
-        <aside id="transfer-panel" class="transfer-panel" hidden><div class="transfer-heading"><h3>"Transferts"</h3><div class="transfer-heading-actions"><button id="purge-transfers" disabled title="Annuler les imports restants et vider la liste">"Purger la liste"</button><button id="minimize-transfers" title="Réduire les transferts">"−"</button></div></div><div id="transfer-list"></div></aside>
-        <Show when=move ||!s.notice.get().is_empty()><div class="toast" role="status"><span>"✓ "{move ||s.notice.get()}</span><button title="Fermer la notification" on:click=move |_|s.notice.set(String::new())>"×"</button></div></Show>
+        <aside id="transfer-panel" class="transfer-panel" hidden><div class="transfer-heading"><h3>"Transferts"</h3><div class="transfer-heading-actions"><button id="purge-transfers" disabled title="Annuler les imports restants et vider la liste">"Purger la liste"</button><button id="minimize-transfers" title="Réduire les transferts"><Icon name=Glyph::Minus/></button></div></div><div id="transfer-list"></div></aside>
+        <Show when=move ||!s.notice.get().is_empty()><div class="toast" role="status"><span><Icon name=Glyph::Check/>{move ||s.notice.get()}</span><button title="Fermer la notification" on:click=move |_|s.notice.set(String::new())><Icon name=Glyph::X/></button></div></Show>
         <views::Dialogs state=s/><views::Preview state=s/><views::ContextMenu state=s/>
     }
 }
