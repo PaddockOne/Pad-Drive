@@ -79,9 +79,9 @@ Pour ajouter une icône fonctionnelle, utiliser le composant Leptos `Icon` avec 
 
 ## Navigation Pad Suite
 
-Le menu « Applications » donne accès à PadHub, PadTodo, PadDrive et PadTicket avec leurs logos locaux. Les jeux gardent leur navigation propre. Le fil d’Ariane commence par l’application, permet de revenir aux parents et marque la page courante. Sur mobile, la navigation s’ouvre en panneau.
+Le menu « Applications » donne accès à PadHub, PadTodo, PadDrive, PadTicket, PadBernard et PadSecret avec leurs logos locaux. Pour partager une note chiffrée à lecture unique, choisir [PadSecret](https://secret.team-dev.local) (port 8098 en local). Les jeux gardent leur navigation propre. Le fil d’Ariane commence par l’application, permet de revenir aux parents et marque la page courante. Sur mobile, la navigation s’ouvre en panneau.
 
-Les fichiers `pad-navigation.js`, `pad-navigation.css`, `pad-switcher.css`, `pad-suite-links.json`, `lucide-license.txt` et `suite-logos/` sont embarqués dans chaque application, sans appel au serveur PadHub. Leur référence est `Pad-Suite/assets/navigation/`. Modifier les adresses publiques et `localUrl` dans `assets/pad-suite-links.json`, puis recompiler si nécessaire ; ne pas modifier seulement les fichiers générés. Les valeurs livrées ciblent `*.team-dev.local` et les ports locaux 4100, 4000, 8080 et 2001.
+Les fichiers `pad-navigation.js`, `pad-navigation.css`, `pad-switcher.css`, `pad-suite-links.json`, `lucide-license.txt` et `suite-logos/` sont embarqués dans chaque application, sans appel au serveur PadHub. Leur référence est `Pad-Suite/assets/navigation/`. Modifier les adresses publiques et `localUrl` dans `assets/pad-suite-links.json`, puis recompiler si nécessaire ; ne pas modifier seulement les fichiers générés. Les valeurs livrées ciblent `*.team-dev.local` et les ports locaux 4100, 4000, 8080, 2001, 8096 et 8098.
 
 ## Connexion GitHub et traçabilité
 
