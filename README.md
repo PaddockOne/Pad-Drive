@@ -85,9 +85,13 @@ Les fichiers `pad-navigation.js`, `pad-navigation.css`, `pad-switcher.css`, `pad
 
 ## Connexion GitHub et traçabilité
 
-L’accès aux données exige une connexion via une **GitHub App**, comme PadTicket. La GitHub App doit être installée sur le dépôt privé **PaddockOne/Paddock-one**, avec la permission de lecture des métadonnées du dépôt. L’utilisateur doit lui-même avoir accès à ce dépôt. Aucun scope OAuth global `repo` n’est demandé. Les quatre applications restent autonomes : pas de cookie partagé, pas de serveur SSO imposé.
+Si la [connexion unique PadHub](DEPLOYMENT.md#connexion-unique-avec-padhub) est activée, ouvrez PadDrive dans le même navigateur que les autres applications. Votre session PadHub est reprise automatiquement. À la première visite, choisissez **Se connecter avec PadHub** et autorisez GitHub. **Se déconnecter de la Pad Suite** ferme cette session dans toutes les applications reliées. Sauvegardez vos modifications avant de confirmer.
 
-Le serveur utilise le flux d’autorisation avec `state` à usage unique et PKCE S256. Les cookies propres à chaque application sont HttpOnly, SameSite=Lax, Secure en HTTPS. Les jetons GitHub et sessions restent uniquement en mémoire, huit heures au maximum (ou jusqu’à l’expiration du jeton). Un redémarrage déconnecte les utilisateurs ; utiliser **une seule instance du serveur**. La permission est revérifiée au plus tard après 60 secondes à la requête suivante. Les flux SSE sont renouvelés chaque minute ; un téléchargement déjà commencé peut se terminer après une révocation. Les sondes de santé restent publiques.
+Dans ce mode, PadDrive demande au hub de valider la session à chaque requête privée. Il reçoit un identifiant opaque et l’identité GitHub côté serveur. Le jeton GitHub reste dans le hub. Une panne du hub bloque les nouvelles requêtes privées. Après redémarrage de PadDrive, rechargez la page pour reprendre la session PadHub encore active.
+
+En mode autonome, sans configuration PadHub, choisissez **Se connecter avec GitHub**. L’accès aux données exige une connexion via une **GitHub App**, comme PadTicket. La GitHub App doit être installée sur le dépôt privé **PaddockOne/Paddock-one**, avec la permission de lecture des métadonnées du dépôt. L’utilisateur doit lui-même avoir accès à ce dépôt. Aucun scope OAuth global `repo` n’est demandé. Chaque application conserve ses propres cookies.
+
+Dans les deux modes, le serveur utilise le flux d’autorisation avec `state` à usage unique et PKCE S256. Les cookies propres à chaque application sont HttpOnly, SameSite=Lax, Secure en HTTPS. Les sessions locales restent uniquement en mémoire, huit heures au maximum (ou jusqu’à l’expiration du jeton). Un redémarrage les supprime ; utiliser **une seule instance du serveur**. La permission est revérifiée au plus tard après 60 secondes à la requête suivante. Les flux SSE sont renouvelés chaque minute ; un téléchargement déjà commencé peut se terminer après une révocation. Les sondes de santé restent publiques.
 
 Les auteurs et leurs identifiants GitHub sont déterminés par le serveur. Les espaces restent partagés entre les collaborateurs autorisés. Les données antérieures sans auteur restent affichées comme « Auteur inconnu » ; aucun auteur historique n’est inventé.
 
@@ -95,7 +99,7 @@ Référence : [flux d’autorisation GitHub App et PKCE](https://docs.github.com
 
 L’inspecteur des fichiers et dossiers affiche la création et la dernière modification attribuables à PadDrive. Les métadonnées sont enregistrées dans la base SQLite existante (`DATABASE_PATH`), distincte des fichiers SFTP. Elles suivent renommages, déplacements de dossiers, corbeille et restauration ; une copie ou un import reçoit une nouvelle création. Une modification extérieure détectée par la révision SFTP masque l’attribution : le serveur SFTP n’expose pas l’identité GitHub de ses utilisateurs. La révision repose sur taille, date et permissions ; deux modifications extérieures indistinguables dans cette révision ne peuvent pas être détectées. Une panne entre écriture SFTP et journal SQLite peut laisser l’attribution indisponible : les deux stockages ne forment pas une transaction distribuée.
 
-`tests/integration.py` compile et lance exclusivement le binaire de tests Rust avec une session en mémoire initialisée sous `#[cfg(test)]`. Le binaire de production ne possède aucun contournement d’authentification. La fixture SSH/SFTP et les données restent temporaires ; elle ne valide pas une autorisation réelle sur GitHub.
+`tests/integration.py` compile et lance exclusivement le binaire de tests Rust avec un PadHub simulé pour le parcours SSO, puis une session en mémoire initialisée sous `#[cfg(test)]`. Le binaire de production ne possède aucun contournement d’authentification. La fixture SSH/SFTP et les données restent temporaires ; elle ne valide pas une autorisation réelle sur GitHub.
 
 ### Navigation commune et touches de Noël
 

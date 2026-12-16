@@ -30,7 +30,7 @@ Adapter [.env.example](.env.example) dans **`/etc/glassftp/glassftp.env`** :
 | --- | --- |
 | `APP_HOST`, `APP_PORT` | `127.0.0.1`, `8080`. |
 | `APP_BASE_URL` | Origine HTTPS exacte, par exemple `https://drive.equipe.lan`, sans sous-chemin. |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Identifiants de la GitHub App. Déclarer le callback à l’adresse `APP_BASE_URL` suivie de `/api/auth/callback`. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Mode autonome uniquement. Identifiants de la GitHub App. Déclarer le callback à l’adresse `APP_BASE_URL` suivie de `/api/auth/callback`. |
 | `ASSET_DIRECTORY` | `/opt/glassftp/dist`. |
 | `DATABASE_PATH` | `/var/lib/glassftp/metadata.sqlite`. |
 | `SFTP_HOST`, `SFTP_PORT`, `SFTP_USERNAME` | `127.0.0.1`, `22`, `glassftp-sftp` pour le profil fourni. |
@@ -39,6 +39,14 @@ Adapter [.env.example](.env.example) dans **`/etc/glassftp/glassftp.env`** :
 | `SFTP_HOST_KEY_SHA256` | Empreinte vérifiée directement sur le serveur SSH. |
 
 Le fichier d’environnement et celui du mot de passe doivent appartenir à `root:glassftp`, mode **0640**. Le programme ne charge pas automatiquement `.env` : le service systemd charge le fichier ci-dessus. Le profil fourni autorise uniquement un SFTP local.
+
+### Connexion unique avec PadHub
+
+Pour reprendre la session de la suite, préparer d’abord la [GitHub App de PadHub](../Pad-Hub/DEPLOYMENT.md). Dans PadHub, définir `PAD_SSO_DRIVE_ORIGIN` à l’origine exacte de `APP_BASE_URL` et `PAD_SSO_DRIVE_SECRET` à un secret aléatoire réservé à PadDrive (par exemple généré avec `openssl rand -hex 32`). PadHub fixe le retour à `/api/auth/callback`.
+
+Dans `/etc/glassftp/glassftp.env`, ajouter `PAD_SSO_URL=https://hub.equipe.lan` et `PAD_SSO_SECRET` avec le même secret, de 32 à 128 caractères base64url. Si les deux services résident sur la même machine, `PAD_SSO_INTERNAL_URL=http://127.0.0.1:4100` permet au serveur de joindre directement le hub. Sinon, il utilise son adresse publique. Fournir des origines sans chemin, en HTTPS hors boucle locale. Le client Rust utilise les autorités publiques embarquées.
+
+Le SSO prime sur les identifiants GitHub locaux. Une configuration partielle bloque le démarrage. Aucun changement de base. Redémarrer PadHub puis PadDrive selon leur procédure habituelle. Vérifier la connexion depuis PadHub, l’ouverture automatique de PadDrive et la fermeture de session depuis PadDrive. La sonde publique ne vérifie pas cette intégration. Pour revenir au mode autonome, rétablir les deux identifiants GitHub du service, retirer les trois variables `PAD_SSO_*` de PadDrive et le redémarrer.
 
 ## 3. Démarrer et ouvrir l’accès
 
@@ -122,7 +130,7 @@ Préparer l'entrée `drive` du plan selon le [guide des versions de Pad-Suite](.
 
 Sauvegarder séparément `/var/www/.pad-suite-releases/`. Ne pas remettre ce registre à une ancienne version lors d'une restauration ; un numéro réservé après une tentative échouée reste consommé. La copie `.pad-suite-release.json` dans le dossier du domaine décrit le dernier succès. Les commandes manuelles de ce guide restent utiles pour la première installation et la reprise ; les livraisons habituelles passent par le script central.
 
-## Mise à jour : connexion GitHub obligatoire
+## Mise à jour en mode autonome avec GitHub
 
 Compléter `/etc/glassftp/glassftp.env` existant avec `GITHUB_CLIENT_ID` (commence par `Iv`) et `GITHUB_CLIENT_SECRET`, en conservant ses permissions `0640 root:glassftp`. `APP_BASE_URL` doit être l’origine HTTPS publique. Installer la GitHub App sur le dépôt privé `PaddockOne/Paddock-one` avec lecture des métadonnées ; déclarer le callback exact `https://drive.team-dev.local/api/auth/callback` (adapter au domaine).
 
@@ -134,7 +142,7 @@ IPAddressDeny=
 IPAddressAllow=
 ```
 
-Puis `sudo systemctl daemon-reload`. Le pare-feu sortant doit autoriser DNS et HTTPS vers `github.com` et `api.github.com`, en plus du SFTP réel. L’écoute HTTP reste en boucle locale et les restrictions d’accès Nginx/LAN restent applicables. Le service fourni dans ce dépôt tient compte de ce besoin. Le script central refuse la livraison si `IPAddressDeny` reste défini ou si les paramètres GitHub sont absents ; `DRIVE_ENV_FILE` dans Pad-Suite doit correspondre à l’`EnvironmentFile` réel.
+Puis `sudo systemctl daemon-reload`. Le pare-feu sortant doit autoriser DNS et HTTPS vers `github.com` et `api.github.com`, en plus du SFTP réel. L’écoute HTTP reste en boucle locale et les restrictions d’accès Nginx/LAN restent applicables. Le service fourni dans ce dépôt tient compte de ce besoin. Le script central refuse la livraison si `IPAddressDeny` reste défini ou si aucune des deux méthodes de connexion n’est configurée ; `DRIVE_ENV_FILE` dans Pad-Suite doit correspondre à l’`EnvironmentFile` réel.
 
 Le build existant (`bash scripts/build-web.sh`, puis `cargo build --locked --release -p glassftp-server`) embarque la navigation et la connexion. Pas de nouvelle migration manuelle : les informations d’auteur utilisent la base SQLite existante. Sauvegarder `DATABASE_PATH` avec ses fichiers WAL en arrêtant le service (ou avec une sauvegarde SQLite cohérente), les fichiers SFTP et la configuration. Les sessions restent en mémoire, huit heures maximum ; tout redémarrage demande une nouvelle connexion.
 
@@ -166,3 +174,7 @@ navigation réussis. Pas de nouvelle configuration serveur, migration ou dépend
 les ressources décoratives sont embarquées dans les fichiers de navigation existants.
 Aucun contrôle OAuth/PostgreSQL/SFTP de production effectué. Plan central
 `releases/2026-12-08-noel-neige.json`, niveau `minor` ; aucun déploiement lancé.
+
+### Validation locale de la connexion unique
+
+Le 16 décembre 2026, compilation Rust de développement et WebAssembly, 10 tests Rust (fixture ignorée hors intégration), 9 tests JavaScript et 43 contrôles HTTP/SFTP réussis. Parcours avec PadHub local et GitHub simulé sur Chromium bureau et mobile et WebKit mobile. Vérification du retour au lien, de la reprise silencieuse et de la déconnexion commune. Aucun contrôle GitHub réel, build Debian ou déploiement.
