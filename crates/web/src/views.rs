@@ -197,10 +197,33 @@ pub fn Inspector(state: State) -> impl IntoView {
         else{view!{<div class="inspector-empty"><div class="orb-file"><Icon name=Glyph::FileText/></div><h3>"Chaque fichier a son histoire"</h3><p>"Sélectionnez un élément pour afficher ses détails et les actions disponibles."</p></div><div class="keyboard-tip"><kbd>"⌘"</kbd><span>"ou Ctrl + clic pour sélectionner plusieurs éléments"</span></div>}.into_any()}
     }}</aside>}
 }
+// Leptos delegates clicks to the document, so currentTarget isn't the backdrop.
+fn clicked_backdrop(event: &web_sys::MouseEvent) -> bool {
+    event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .is_some_and(|target| target.matches(".modal-scrim").unwrap_or(false))
+}
 #[component]
 pub fn Dialogs(state: State) -> impl IntoView {
     let s = state;
-    view! {<Show when=move ||s.dialog.get().is_some()><div class="modal-scrim"><form class="dialog" on:submit=move |e|{e.prevent_default();s.perform();}><div class="dialog-icon"><Icon name=Glyph::Folder/></div><h2>{move ||match s.dialog.get().as_deref(){Some("trash")=>"Placer dans la corbeille ?",Some("rename")=>"Renommer l’élément",_=>"Un nouveau dossier"}}</h2><p>{move ||if s.dialog.get().as_deref()==Some("trash"){format!("{} élément(s) seront déplacés dans la corbeille. Vous pourrez les restaurer.",s.selected.get().len())}else{"Choisissez un nom pour votre espace partagé.".into()}}</p><Show when=move ||s.dialog.get().as_deref()!=Some("trash")><input autofocus required aria-label="Nom" maxlength="255" prop:value=move ||s.input.get() on:input=move |e|s.input.set(event_target_value(&e))/></Show><div class="dialog-actions"><button type="button" class="secondary" on:click=move |_|s.dialog.set(None)>"Annuler"</button><button type="submit" class="primary">"Confirmer"</button></div></form></div></Show>}
+    let dismiss = move |event: web_sys::MouseEvent| {
+        if !clicked_backdrop(&event) {
+            return;
+        }
+        let initial = if s.dialog.get_untracked().as_deref() == Some("rename") {
+            s.chosen()
+                .first()
+                .map(|entry| entry.name.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if s.input.get_untracked() == initial {
+            s.dialog.set(None);
+        }
+    };
+    view! {<Show when=move ||s.dialog.get().is_some()><div class="modal-scrim" on:click=dismiss><form class="dialog" on:submit=move |e|{e.prevent_default();s.perform();}><div class="dialog-icon"><Icon name=Glyph::Folder/></div><h2>{move ||match s.dialog.get().as_deref(){Some("trash")=>"Placer dans la corbeille ?",Some("rename")=>"Renommer l’élément",_=>"Un nouveau dossier"}}</h2><p>{move ||if s.dialog.get().as_deref()==Some("trash"){format!("{} élément(s) seront déplacés dans la corbeille. Vous pourrez les restaurer.",s.selected.get().len())}else{"Choisissez un nom pour votre espace partagé.".into()}}</p><Show when=move ||s.dialog.get().as_deref()!=Some("trash")><input autofocus required aria-label="Nom" maxlength="255" prop:value=move ||s.input.get() on:input=move |e|s.input.set(event_target_value(&e))/></Show><div class="dialog-actions"><button type="button" class="secondary" on:click=move |_|s.dialog.set(None)>"Annuler"</button><button type="submit" class="primary">"Confirmer"</button></div></form></div></Show>}
 }
 #[component]
 pub fn ContextMenu(state: State) -> impl IntoView {
@@ -217,7 +240,12 @@ pub fn Trash(state: State) -> impl IntoView {
 #[component]
 pub fn Preview(state: State) -> impl IntoView {
     let s = state;
-    view! {<Show when=move ||s.preview.get().is_some()><div class="modal-scrim preview-scrim"><section class="preview-modal"><header><div><strong>{move ||s.preview.get().map(|e|e.name).unwrap_or_default()}</strong><small>{move ||s.preview.get().map(|e|human_size(e.size)).unwrap_or_default()}</small></div><div class="preview-actions"><Show when=move ||s.text.get().is_some()><button class="secondary" on:click=move |_|s.editing.update(|v|*v=!*v)>{move ||if s.editing.get(){"Aperçu"}else{"Modifier"}}</button><button class="primary" disabled=move ||s.saving.get() on:click=move |_|s.save()>{move ||if s.saving.get(){"Enregistrement…"}else{"Enregistrer"}}</button></Show><button title="Fermer l’aperçu" on:click=move |_|s.close_preview()><Icon name=Glyph::X/></button></div></header>
+    let dismiss = move |event: web_sys::MouseEvent| {
+        if clicked_backdrop(&event) && !s.saving.get_untracked() {
+            s.close_preview();
+        }
+    };
+    view! {<Show when=move ||s.preview.get().is_some()><div class="modal-scrim preview-scrim" on:click=dismiss><section class="preview-modal"><header><div><strong>{move ||s.preview.get().map(|e|e.name).unwrap_or_default()}</strong><small>{move ||s.preview.get().map(|e|human_size(e.size)).unwrap_or_default()}</small></div><div class="preview-actions"><Show when=move ||s.text.get().is_some()><button class="secondary" on:click=move |_|s.editing.update(|v|*v=!*v)>{move ||if s.editing.get(){"Aperçu"}else{"Modifier"}}</button><button class="primary" disabled=move ||s.saving.get() on:click=move |_|s.save()>{move ||if s.saving.get(){"Enregistrement…"}else{"Enregistrer"}}</button></Show><button title="Fermer l’aperçu" on:click=move |_|s.close_preview()><Icon name=Glyph::X/></button></div></header>
     <Show when=move ||!s.error.get().is_empty()><div class="error-banner" role="alert"><span>{move ||s.error.get()}</span><button aria-label="Fermer l’erreur" on:click=move |_|s.error.set(String::new())><Icon name=Glyph::X/></button></div></Show><div class="preview-body">{move ||s.preview.get().map(|e|{
         let src=download_url(&e.path,true);
         if matches!(e.mime.as_str(),"image/png"|"image/jpeg"|"image/gif"|"image/webp"){view!{<div class="image-preview"><img src=src alt=e.name/></div>}.into_any()}
