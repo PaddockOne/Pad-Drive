@@ -2228,3 +2228,8 @@ dl {
  .drive-nav-close {display:block;position:absolute;right:10px;top:12px;width:36px;height:36px;}
  .pad-breadcrumb {order:1;flex:1;}
 }
+
+.pad-sidebar .pad-account.pad-sso {
+  flex-direction: column;
+  align-items: stretch;
+}

@@ -20,6 +20,7 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 from sftp_fixture import start
+from sso_fixture import verify_sso
 
 REPO = Path(__file__).resolve().parents[1]
 APP_PORT, SFTP_PORT = 18080, 22222
@@ -108,11 +109,14 @@ def main():
     artifacts = subprocess.check_output(['cargo', 'test', '--locked', '-p', 'glassftp-server', '--no-run', '--message-format=json'], cwd=REPO, text=True)
     binary = next(Path(item['executable']) for line in artifacts.splitlines() if (item := json.loads(line)).get('executable') and item.get('profile', {}).get('test'))
     command = [str(binary), '--exact', 'auth::tests::fixture_server', '--ignored', '--nocapture']
+    for key in ['PAD_SSO_URL', 'PAD_SSO_INTERNAL_URL', 'PAD_SSO_SECRET']:
+        env.pop(key, None)
     env.update(GITHUB_CLIENT_ID='Iv-fixture', GITHUB_CLIENT_SECRET='fixture-only', PAD_TEST_SESSION=TEST_SESSION)
     env['RUST_LOG'] = 'glassftp_server=info'
     log = (REPO / 'test-results/server.log').open('w')
     proc = None
     try:
+        verify_sso(command, env, log, wait_ready, request, check)
         for field, invalid in [('SFTP_PASSWORD', 'wrong-password'), ('SFTP_HOST_KEY_SHA256', 'SHA256:' + 'A' * 43)]:
             bad = subprocess.run(command, env=env | {field: invalid}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             check(f'reject {field}', bad.returncode != 0)

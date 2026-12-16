@@ -119,8 +119,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = config.listen;
     let app = App(Arc::new(Inner {
         transfers: Arc::new(Semaphore::new(config.transfers)),
+        auth: auth::Auth::new(&config.origin)?,
         config,
-        auth: auth::Auth::new()?,
         pool,
         store,
         events,

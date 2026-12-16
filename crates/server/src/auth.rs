@@ -1,4 +1,6 @@
-//! GitHub App sessions. Tokens stay in memory and disappear on restart.
+//! In-memory sessions, backed by either PadHub or a standalone GitHub App.
+mod sso;
+
 use crate::{
     App,
     error::{Error, Result},
@@ -23,7 +25,7 @@ pub struct Actor {
 #[derive(Clone)]
 struct Session {
     actor: Actor,
-    token: String,
+    token: String, // Opaque PadHub handle in SSO mode, GitHub token otherwise.
     expires: u64,
     checked: u64,
 }
@@ -33,6 +35,9 @@ struct Pending {
 }
 pub struct Auth {
     client: reqwest::Client,
+    hub: Option<sso::Hub>,
+    session_cookie: &'static str,
+    login_cookie: &'static str,
     client_id: String,
     client_secret: String,
     sessions: Mutex<HashMap<String, Session>>,
@@ -88,8 +93,21 @@ fn initial_sessions() -> HashMap<String, Session> {
     HashMap::new()
 }
 impl Auth {
-    pub fn new() -> std::result::Result<Self, reqwest::Error> {
+    pub fn new(origin: &str) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        let hub = sso::Hub::from_env()?;
+        let host_only = hub.is_some() && origin.starts_with("https://");
         Ok(Self {
+            hub,
+            session_cookie: if host_only {
+                "__Host-paddrive-session"
+            } else {
+                "paddrive-session"
+            },
+            login_cookie: if host_only {
+                "__Host-paddrive-oauth"
+            } else {
+                "paddrive-oauth"
+            },
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
@@ -102,7 +120,9 @@ impl Auth {
         })
     }
     fn configured(&self) -> Result<()> {
-        if !self.client_id.starts_with("Iv") || self.client_secret.is_empty() {
+        if self.hub.is_none()
+            && (!self.client_id.starts_with("Iv") || self.client_secret.is_empty())
+        {
             return Err(Error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "configuration",
@@ -139,16 +159,59 @@ impl Auth {
         }
         Ok(())
     }
+    async fn exchange(&self, origin: &str, code: &str, verifier: &str) -> Result<Session> {
+        if let Some(hub) = &self.hub {
+            return hub.exchange(&self.client, code, verifier).await;
+        }
+        let response = self
+            .client
+            .post("https://github.com/login/oauth/access_token")
+            .header("Accept", "application/json")
+            .json(&serde_json::json!({
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+                "code": code,
+                "redirect_uri": format!("{origin}/api/auth/callback"),
+                "code_verifier": verifier,
+            }))
+            .send()
+            .await
+            .map_err(|_| unavailable())?;
+        if !response.status().is_success() {
+            return Err(denied());
+        }
+        let data: serde_json::Value = response.json().await.map_err(|_| unavailable())?;
+        let token = data["access_token"].as_str().ok_or_else(denied)?;
+        self.access(token).await?;
+        let user = self.github("/user", token).await?;
+        let actor = Actor {
+            id: user["id"].as_u64().ok_or_else(denied)?.to_string(),
+            login: user["login"].as_str().ok_or_else(denied)?.into(),
+        };
+        let age = data["expires_in"].as_u64().unwrap_or(28800).min(28800);
+        Ok(Session {
+            actor,
+            token: token.into(),
+            expires: now() + age,
+            checked: now(),
+        })
+    }
+
     pub async fn require(&self, headers: &HeaderMap) -> Result<Actor> {
         self.configured()?;
-        let key = hash(cookie(headers, "paddrive-session").ok_or_else(denied)?);
+        let key = hash(cookie(headers, self.session_cookie).ok_or_else(denied)?);
         let session = {
             let mut sessions = self.sessions.lock().map_err(|_| Error::internal())?;
             sessions.retain(|_, s| s.expires > now());
             sessions.get(&key).cloned().ok_or_else(denied)?
         };
-        if now().saturating_sub(session.checked) >= 60 {
-            if let Err(e) = self.access(&session.token).await {
+        // PadHub checks revocation on every call and manages its own GitHub cache.
+        if self.hub.is_some() || now().saturating_sub(session.checked) >= 60 {
+            let check = match &self.hub {
+                Some(hub) => hub.check(&self.client, &session).await,
+                None => self.access(&session.token).await,
+            };
+            if let Err(e) = check {
                 if matches!(e.0, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
                     self.sessions
                         .lock()
@@ -159,7 +222,10 @@ impl Auth {
             }
             // A concurrent logout must not recreate the session.
             let mut sessions = self.sessions.lock().map_err(|_| Error::internal())?;
-            let current = sessions.get_mut(&key).ok_or_else(denied)?;
+            let current = sessions
+                .get_mut(&key)
+                .filter(|s| s.expires > now())
+                .ok_or_else(denied)?;
             current.checked = now();
         }
         Ok(session.actor)
@@ -180,7 +246,11 @@ fn set_cookie(response: &mut Response, a: &App, name: &str, value: &str, age: u6
     );
     Ok(())
 }
-pub async fn login(State(a): State<App>) -> Result<Response> {
+#[derive(Deserialize)]
+pub struct Login {
+    prompt: Option<String>,
+}
+pub async fn login(State(a): State<App>, Query(q): Query<Login>) -> Result<Response> {
     a.auth.configured()?;
     let state = opaque();
     let verifier = opaque();
@@ -202,23 +272,30 @@ pub async fn login(State(a): State<App>) -> Result<Response> {
             },
         );
     }
-    let mut url = url::Url::parse("https://github.com/login/oauth/authorize")
-        .map_err(|_| Error::internal())?;
+    let mut url = if let Some(hub) = &a.auth.hub {
+        hub.authorize(q.prompt.as_deref() == Some("none"))
+    } else {
+        let mut github = url::Url::parse("https://github.com/login/oauth/authorize")
+            .map_err(|_| Error::internal())?;
+        github.query_pairs_mut().extend_pairs([
+            ("client_id", a.auth.client_id.as_str()),
+            (
+                "redirect_uri",
+                &format!("{}/api/auth/callback", a.config.origin),
+            ),
+            ("code_challenge_method", "S256"),
+        ]);
+        github
+    };
     url.query_pairs_mut().extend_pairs([
-        ("client_id", a.auth.client_id.as_str()),
-        (
-            "redirect_uri",
-            &format!("{}/api/auth/callback", a.config.origin),
-        ),
         ("state", &state),
         (
             "code_challenge",
             &URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
         ),
-        ("code_challenge_method", "S256"),
     ]);
     let mut response = Redirect::to(url.as_str()).into_response();
-    set_cookie(&mut response, &a, "paddrive-oauth", &state, 600)?;
+    set_cookie(&mut response, &a, a.auth.login_cookie, &state, 600)?;
     Ok(response)
 }
 #[derive(Deserialize)]
@@ -233,42 +310,97 @@ pub async fn callback(
     Query(q): Query<Callback>,
 ) -> Result<Response> {
     a.auth.configured()?;
-    let result=async {
-        let state=cookie(&headers,"paddrive-oauth").ok_or_else(denied)?;
-        let flow=a.auth.pending.lock().map_err(|_|Error::internal())?.remove(&hash(state)).ok_or_else(denied)?;
-        if q.state.as_deref()!=Some(state) || flow.expires<=now() || q.error.is_some(){return Err(denied());}
-        let response=a.auth.client.post("https://github.com/login/oauth/access_token").header("Accept","application/json").json(&serde_json::json!({"client_id":a.auth.client_id,"client_secret":a.auth.client_secret,"code":q.code.ok_or_else(denied)?,"redirect_uri":format!("{}/api/auth/callback",a.config.origin),"code_verifier":flow.verifier})).send().await.map_err(|_|unavailable())?;
-        if !response.status().is_success(){return Err(denied());}
-        let data:serde_json::Value=response.json().await.map_err(|_|unavailable())?;
-        let token=data["access_token"].as_str().ok_or_else(denied)?;
-        a.auth.access(token).await?;
-        let user=a.auth.github("/user",token).await?;
-        let actor=Actor{id:user["id"].as_u64().ok_or_else(denied)?.to_string(),login:user["login"].as_str().ok_or_else(denied)?.into()};
-        let raw=opaque();let age=data["expires_in"].as_u64().unwrap_or(28800).min(28800);if age==0{return Err(denied());}
-        {let mut sessions=a.auth.sessions.lock().map_err(|_|Error::internal())?;sessions.retain(|_,s|s.expires>now());if sessions.len()>=10000{return Err(Error::internal());}if let Some(old)=cookie(&headers,"paddrive-session"){sessions.remove(&hash(old));}sessions.insert(hash(&raw),Session{actor,token:token.into(),expires:now()+age,checked:now()});}
-        Ok::<_,Error>((raw,age))
-    }.await;
-    let mut response =
-        Redirect::to(if result.is_ok() { "/" } else { "/?auth=denied" }).into_response();
-    set_cookie(&mut response, &a, "paddrive-oauth", "", 0)?;
-    if let Ok((raw, age)) = result {
-        set_cookie(&mut response, &a, "paddrive-session", &raw, age)?;
+    let result = async {
+        let state = cookie(&headers, a.auth.login_cookie).ok_or_else(denied)?;
+        if q.state.as_deref() != Some(state) {
+            return Err(denied());
+        }
+        let flow = a
+            .auth
+            .pending
+            .lock()
+            .map_err(|_| Error::internal())?
+            .remove(&hash(state))
+            .filter(|p| p.expires > now())
+            .ok_or_else(denied)?;
+        if a.auth.hub.is_some() && q.error.as_deref() == Some("login_required") {
+            return Ok(None);
+        }
+        if q.error.is_some() {
+            return Err(denied());
+        }
+        let code = q
+            .code
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(denied)?;
+        let session = a
+            .auth
+            .exchange(&a.config.origin, code, &flow.verifier)
+            .await?;
+        let age = session.expires.saturating_sub(now());
+        if age == 0 {
+            return Err(denied());
+        }
+        let raw = opaque();
+        let mut sessions = a.auth.sessions.lock().map_err(|_| Error::internal())?;
+        sessions.retain(|_, s| s.expires > now());
+        if sessions.len() >= 10000 {
+            return Err(Error::internal());
+        }
+        if let Some(old) = cookie(&headers, a.auth.session_cookie) {
+            sessions.remove(&hash(old));
+        }
+        sessions.insert(hash(&raw), session);
+        Ok(Some((raw, age)))
+    }
+    .await;
+    let target = match &result {
+        Ok(Some(_)) if a.auth.hub.is_some() => "/?auth=connected",
+        Ok(Some(_)) => "/",
+        Ok(None) => "/?auth=login_required",
+        Err(e) if e.0 == StatusCode::SERVICE_UNAVAILABLE => "/?auth=unavailable",
+        Err(_) => "/?auth=denied",
+    };
+    let mut response = Redirect::to(target).into_response();
+    set_cookie(&mut response, &a, a.auth.login_cookie, "", 0)?;
+    if let Ok(Some((raw, age))) = result {
+        set_cookie(&mut response, &a, a.auth.session_cookie, &raw, age)?;
     }
     Ok(response)
 }
-pub async fn me(State(a): State<App>, headers: HeaderMap) -> Result<Json<Actor>> {
-    Ok(Json(a.auth.require(&headers).await?))
+pub async fn me(State(a): State<App>, headers: HeaderMap) -> Response {
+    let mut response = a.auth.require(&headers).await.map(Json).into_response();
+    if a.auth.hub.is_some() {
+        response
+            .headers_mut()
+            .insert("x-pad-sso", HeaderValue::from_static("1"));
+    }
+    response
 }
 pub async fn logout(State(a): State<App>, headers: HeaderMap) -> Result<Response> {
-    if let Some(raw) = cookie(&headers, "paddrive-session") {
+    let key = cookie(&headers, a.auth.session_cookie).map(hash);
+    if let Some(hub) = &a.auth.hub {
+        let session = a
+            .auth
+            .sessions
+            .lock()
+            .map_err(|_| Error::internal())?
+            .get(key.as_ref().ok_or_else(denied)?)
+            .cloned()
+            .ok_or_else(denied)?;
+        // Keep the handle for a retry if PadHub cannot confirm global sign-out.
+        hub.logout(&a.auth.client, &session.token).await?;
+    }
+    if let Some(key) = key {
         a.auth
             .sessions
             .lock()
             .map_err(|_| Error::internal())?
-            .remove(&hash(raw));
+            .remove(&key);
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
-    set_cookie(&mut response, &a, "paddrive-session", "", 0)?;
+    set_cookie(&mut response, &a, a.auth.session_cookie, "", 0)?;
     Ok(response)
 }
 #[cfg(test)]
@@ -281,7 +413,8 @@ mod tests {
     }
     #[tokio::test]
     async fn sessions_reject_missing_unknown_and_expired_cookies() {
-        let mut auth = Auth::new().unwrap();
+        let mut auth = Auth::new("http://127.0.0.1").unwrap();
+        auth.hub = None;
         auth.client_id = "Iv-test".into();
         auth.client_secret = "test-only".into();
         let mut headers = HeaderMap::new();
